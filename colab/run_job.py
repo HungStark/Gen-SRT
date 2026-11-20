@@ -30,6 +30,8 @@ def run(job_path, video_path, output_dir, use_cuda=True):
         if 'CUDAExecutionProvider' not in ort.get_available_providers():
             raise RuntimeError('Chưa có CUDAExecutionProvider. Chọn runtime GPU rồi chạy lại ô cài đặt.')
     print(f'Đang nạp PP-OCRv6 {cfg.model_size} · {cfg.device.upper()}…', flush=True)
+    if cfg.brightness_min is not None:
+        print(f'Lọc độ sáng trước OCR: {cfg.brightness_min}/255', flush=True)
     engine = OcrEngine(cfg.device, cfg.model_size)
     print(f'Phát hiện và nhận dạng chữ: {engine.provider}', flush=True)
     stats = ScanStats()

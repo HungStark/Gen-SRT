@@ -104,7 +104,7 @@ def validate_job(data):
     raw = data.get('settings')
     # Schema 1 results exported before PP-OCRv6 remain importable.
     if isinstance(raw, dict):
-        raw = {'device': 'cpu', 'model_size': 'small', **raw}
+        raw = {'device': 'cpu', 'model_size': 'small', 'brightness_min': None, **raw}
     if not isinstance(raw, dict) or set(raw) != {f.name for f in fields(Settings)}:
         raise ValueError('Cấu hình OCR không hợp lệ.')
     if raw['device'] not in ('cpu', 'gpu') or raw['model_size'] not in ('tiny', 'small', 'medium'):
@@ -118,6 +118,11 @@ def validate_job(data):
     if raw['language'] not in ('zh', 'en') or raw['algorithm'] not in ('adaptive', 'linear'):
         raise ValueError('Ngôn ngữ hoặc thuật toán không hợp lệ.')
     numeric = {}
+    if raw['brightness_min'] is not None:
+        value = raw['brightness_min']
+        if isinstance(value, bool) or not isinstance(value, Integral):
+            raise ValueError('Ngưỡng độ sáng phải là số nguyên từ 0 đến 255.')
+        numeric['brightness_min'] = _number(value, 'Ngưỡng độ sáng', 0, 255)
     for key, low, high in (('interval', 0, 60), ('confidence', 0, 1),
                            ('boundary_precision', .001, 60), ('color_tolerance', 0, 442),
                            ('min_duration', .001, 60)):

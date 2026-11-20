@@ -66,6 +66,12 @@ def self_test(report_path):
         chinese = engine.read(frame, Settings((0, 95, 960, 105), 'zh')).text
         if 'Hello subtitle world' not in english or not chinese:
             raise AssertionError(f'Bundled OCR failed: {english!r}, {chinese!r}')
+        noisy = frame.copy()
+        cv2.putText(noisy, 'Studio Logo', (630, 65), cv2.FONT_HERSHEY_SIMPLEX, .7, (160, 160, 160), 1, cv2.LINE_AA)
+        brightness_cfg = Settings((0, 0, 960, 95), 'en', brightness_min=200)
+        if engine.read(noisy, brightness_cfg).text != english:
+            raise AssertionError('Bundled brightness filter failed')
+        report['brightness_filter'] = 200
         from subocr.ocr_models import MODEL_SIZES, model_paths
         for size in MODEL_SIZES:
             model_paths(size)
@@ -87,12 +93,16 @@ def self_test(report_path):
         for _ in range(12):
             writer.write(frame)
         writer.release()
-        cfg = Settings((0, 0, 960, 95), 'en')
+        cfg = brightness_cfg
         stats = ScanStats()
         cues = extract(video, cfg, engine, threading.Event(), stats=stats)
         if len(cues) != 1 or 'Hello subtitle world' not in cues[0].text:
             raise AssertionError('Bundled video scan failed')
         window.open_video(video)
+        window.canvas.set_frame(noisy)
+        window.canvas.roi = cfg.roi
+        window.brightness_check.setChecked(True)
+        window.update_filter_preview()
         window.cues = cues
         window.result_language = 'en'
         window.fill_table()

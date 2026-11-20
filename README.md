@@ -62,6 +62,10 @@ Notebook nguồn nằm trong `colab/SubLens_Colab.ipynb`; có thể tái tạo b
 
 Trong **Tùy chọn…**, chọn **CPU** hoặc **GPU** và model **Tiny**, **Small** hoặc **Medium**. Mặc định CPU + Small. Tiny nhẹ nhất; Medium dùng nhiều bộ nhớ hơn. GPU trên Windows dùng DirectML (Intel/AMD/NVIDIA), Colab dùng CUDA. Các model được đóng gói sẵn, không cần tải lúc chạy. Nếu GPU không hoạt động, app báo lỗi để bạn chọn CPU. Ngoài ra có khóa dòng theo kết quả đọc thử, ngưỡng tin cậy OCR và lọc màu. Bấm **Chọn màu…** cạnh **Lọc theo màu mẫu** để mở bảng màu hoặc nhập mã HEX/RGB; màu đã chọn hiện bằng ô màu và mã HEX. Chọn màu sẽ tự bật bộ lọc. Cũng có thể bấm chuột phải vào phần màu đặc bên trong nét chữ trên video để lấy mẫu; tránh viền đen và nền. Nếu câu có thể xuống hai dòng, đọc thử ở đoạn có đủ hai dòng trước khi khóa. Nếu sub đổi vị trí hoặc màu, điều chỉnh/tắt bộ lọc tương ứng.
 
+**Lọc độ sáng:** bật **Tùy chọn → Lọc độ sáng nét chữ trước OCR**. Ngưỡng từ 0–255, giá trị ban đầu 200; mặc định bộ lọc tắt. So sánh **Vùng gốc** và **Sau lọc**, rồi bấm **Đọc thử vùng này** ngay trong hộp thoại. Tăng ngưỡng để giảm nét xám mờ; giảm ngưỡng nếu chữ thật bị đứt hoặc biến mất. Khi bật cùng lọc màu mẫu, điểm ảnh phải thỏa cả màu và độ sáng. Ảnh sau lọc được đưa vào cả bước phát hiện chữ, nhận dạng và đọc lại; các điểm ảnh đã loại không được phục hồi bởi bước tăng tương phản. Video gốc không bị chỉnh sửa. Thay ngưỡng sẽ bỏ khóa dòng cũ, cần đọc thử lại trước khi quét.
+
+Gói Colab mới mang theo ngưỡng đã chọn và xử lý giống app; ô 2 hiển thị ngưỡng và ô 4 ghi vào log khi chạy. Cần xuất lại gói sau khi đổi bộ lọc. Kết quả Colab cũ vẫn nhập được, bộ lọc mới mặc định tắt nếu cấu hình cũ chưa có trường này. Bộ lọc phù hợp nét phụ đề sáng trên nền tối; logo sáng giống phụ đề hoặc nét chồng lên nhau vẫn có thể gây lỗi, nên thử nhiều khung hình trước khi quét cả video.
+
 ## Sửa, xóa và gộp kết quả
 
 **Sửa:** chọn một dòng và bấm **Sửa chữ**, hoặc nhấp đúp ô Nội dung. Hỗ trợ chữ nhiều dòng; Enter xuống dòng, **Ctrl+Enter** lưu, Escape hủy. Bấm ra khỏi ô cũng lưu thay đổi. Có thể nhấp đúp ô Bắt đầu/Kết thúc để sửa thời gian bằng số giây (`12.350`) hoặc dạng `00:00:12,350`.

@@ -172,6 +172,7 @@ cells = [
     if set(names) != required | expected_models:
         raise ValueError('Gói thiếu model PP-OCRv6 đã chọn. Xuất lại từ app mới.')
     print('Model: PP-OCRv6', cfg.model_size)
+    print('Ngưỡng sáng trước OCR:', getattr(cfg, 'brightness_min', None))
     if job.get('reusable', False):
         print('Gói dùng cho nhiều video · video mẫu:', job['video']['name'])
         print('Kích thước yêu cầu:', job['video']['width'], '×', job['video']['height'])

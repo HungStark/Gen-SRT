@@ -136,14 +136,27 @@ class ColabTests(unittest.TestCase):
 
     def test_legacy_settings_remain_importable_but_invalid_models_are_rejected(self):
         legacy = copy.deepcopy(self.job)
-        del legacy['settings']['device'], legacy['settings']['model_size']
+        del legacy['settings']['device'], legacy['settings']['model_size'], legacy['settings']['brightness_min']
         cfg = validate_job(legacy)
         self.assertEqual((cfg.device, cfg.model_size), ('cpu', 'small'))
+        self.assertIsNone(cfg.brightness_min)
         for key, value in [('device', 'cuda'), ('model_size', 'large')]:
             broken = copy.deepcopy(self.job)
             broken['settings'][key] = value
             with self.assertRaises(ValueError):
                 validate_job(broken)
+
+    def test_brightness_threshold_roundtrip_and_invalid_values(self):
+        job = copy.deepcopy(self.job)
+        job['settings']['brightness_min'] = 205
+        self.assertEqual(validate_job(job).brightness_min, 205)
+        path = self.root / 'brightness.sublens.json'
+        write_result(path, job, [Cue(0, 1, 'Hello', .99)], ScanStats(), 'cuda')
+        self.assertEqual(load_result(path, self.video)[0].brightness_min, 205)
+        for value in (True, -1, 256, 200.5, '200', float('nan')):
+            job['settings']['brightness_min'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_job(job)
 
     def test_chinese_bundle_uses_same_multilingual_v6_models(self):
         folder = export_bundle(self.root, self.video, Settings((0, 70, 320, 30)), 320, 100, 4.8)

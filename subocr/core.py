@@ -59,6 +59,30 @@ class Settings:
     boundary_precision: float = .1
     device: str = 'cpu'
     model_size: str = 'small'
+    brightness_min: int | None = None
+
+
+def ocr_brightness_mask(image: np.ndarray, cfg: Settings):
+    """Select source pixels before OCR; None keeps the original reading path."""
+    if cfg.brightness_min is None:
+        return None
+    if not isinstance(cfg.brightness_min, (int, np.integer)) or isinstance(cfg.brightness_min, (bool, np.bool_)) or not 0 <= cfg.brightness_min <= 255:
+        raise ValueError('Ngưỡng độ sáng phải là số nguyên từ 0 đến 255.')
+    mask = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) >= cfg.brightness_min
+    if cfg.color is not None:
+        delta = np.linalg.norm(image.astype(np.float32) - np.array(cfg.color[::-1]), axis=2)
+        mask &= delta < cfg.color_tolerance
+    return mask
+
+
+def prepare_ocr_image(image: np.ndarray, cfg: Settings):
+    """Use the same filtered pixels for preview, detection and recognition."""
+    mask = ocr_brightness_mask(image, cfg)
+    if mask is None:
+        return image
+    result = image.copy()
+    result[~mask] = 0
+    return result
 
 
 @dataclass
@@ -243,6 +267,7 @@ class OcrEngine:
         crop = frame[y:y + h, x:x + w]
         if crop.size == 0:
             raise ValueError('Vùng OCR rỗng. Hãy chọn lại vùng phụ đề.')
+        crop = prepare_ocr_image(crop, cfg)
         scale = min(3.0, max(1.0, 130 / h))
         enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
         output = self.engine(enlarged, use_det=True, use_cls=False, use_rec=True)

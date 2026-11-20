@@ -10,7 +10,8 @@ import av
 import cv2
 import numpy as np
 
-from .core import CueBuilder, Observation, OcrEngine, Settings, same_caption, same_text, coalesce_equal_cues
+from .core import (CueBuilder, Observation, OcrEngine, Settings, same_caption, same_text,
+                   coalesce_equal_cues, prepare_ocr_image, ocr_brightness_mask)
 
 
 class Cancelled(Exception):
@@ -87,14 +88,19 @@ class IntervalReader:
         observation = self.engine.read(sample.image, self.cfg)
         if observation.uncertain:
             self.check_cancel()
+            source = prepare_ocr_image(sample.image, self.cfg)
             # A preprocessing variant can recover low-confidence text; blanks are not invented.
             if self.cfg.color is None:
-                gray = cv2.cvtColor(sample.image, cv2.COLOR_BGR2GRAY)
+                gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
                 enhanced = cv2.createCLAHE(clipLimit=2., tileGridSize=(8, 8)).apply(gray)
                 enhanced = cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR)
             else:
                 # Preserve hue for user-selected color filtering.
-                enhanced = cv2.detailEnhance(sample.image, sigma_s=10, sigma_r=.15)
+                enhanced = cv2.detailEnhance(source, sigma_s=10, sigma_r=.15)
+            mask = ocr_brightness_mask(sample.image, self.cfg)
+            if mask is not None:
+                # Enhancement must not bring excluded logo strokes back above the threshold.
+                enhanced[~mask] = 0
             self.stats.ocr_calls += 1
             self.stats.retry_calls += 1
             retry = self.engine.read(enhanced, self.cfg)

@@ -9,16 +9,16 @@ import zipfile
 
 import cv2
 from PySide6.QtCore import Qt, QThread, Signal, QRectF, QSize, QEvent, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QFontDatabase, QFont, QShortcut, QKeySequence
+from PySide6.QtGui import QColor, QImage, QPixmap, QPainter, QPen, QFontDatabase, QFont, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFileDialog, QComboBox, QCheckBox, QDoubleSpinBox, QSlider, QProgressBar,
+    QFileDialog, QComboBox, QCheckBox, QDoubleSpinBox, QSpinBox, QSlider, QProgressBar,
     QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QSizePolicy,
     QPlainTextEdit, QGroupBox, QAbstractItemView, QListWidget, QListWidgetItem,
     QSplitter, QDialog, QDialogButtonBox, QStyledItemDelegate, QMenu, QColorDialog,
 )
 
-from .core import OcrEngine, Settings, write_srt, timestamp
+from .core import OcrEngine, Settings, write_srt, timestamp, prepare_ocr_image
 from .editing import parse_time, cue_errors, consecutive_rows, merge_cues
 from .review import EnglishSpellChecker, ACCEPTED_WORDS_PATH, accepted_words, review_rows, confidence_label
 from .video import extract, Cancelled, ScanStats
@@ -116,6 +116,37 @@ class VideoCanvas(QWidget):
             if self.roi[2] < 10 or self.roi[3] < 8:
                 self.roi = None
             self.roi_changed.emit()
+
+
+class FilterPreview(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.preview_image = QImage()
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(160, 95)
+        self.setMaximumHeight(130)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.setStyleSheet('background: #10151c; color: #ffffff; border-radius: 4px;')
+
+    def set_frame(self, frame):
+        if frame is None:
+            self.preview_image = QImage()
+            self.clear()
+            self.setText('Chưa có vùng phụ đề')
+            return
+        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        h, w = rgb.shape[:2]
+        self.preview_image = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888).copy()
+        self._rescale()
+
+    def _rescale(self):
+        if not self.preview_image.isNull():
+            self.setPixmap(QPixmap.fromImage(self.preview_image).scaled(
+                self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._rescale()
 
 
 class VideoViewport(QWidget):
@@ -429,7 +460,7 @@ class MainWindow(QMainWindow):
         progress.addWidget(self.cancel_button)
         root.addLayout(progress)
         self._build_options()
-        self.options_button.clicked.connect(self.options_dialog.exec)
+        self.options_button.clicked.connect(self.show_options)
         self.delete_shortcut = QShortcut(QKeySequence.Delete, self.table)
         self.delete_shortcut.setContext(Qt.WidgetShortcut)
         self.delete_shortcut.activated.connect(self.delete_selected)
@@ -437,7 +468,8 @@ class MainWindow(QMainWindow):
         self.undo_shortcut.setContext(Qt.WidgetShortcut)
         self.undo_shortcut.activated.connect(self.undo)
         self.job_controls = [self.open_button, self.options_button, self.canvas, self.slider,
-                             self.language, self.preview_button, self.run_button, self.colab_button, self.resize_video_action]
+                             self.language, self.preview_button, self.run_button, self.colab_button,
+                             self.resize_video_action, self.options_body]
         self.statusBar().showMessage('Quét 0,5 giây · chia đôi mốc đổi câu đến khoảng 0,1 giây')
         self.update_actions()
 
@@ -451,8 +483,13 @@ class MainWindow(QMainWindow):
     def _build_options(self):
         self.options_dialog = QDialog(self)
         self.options_dialog.setWindowTitle('Tùy chọn OCR')
-        self.options_dialog.resize(470, 260)
-        layout = QVBoxLayout(self.options_dialog)
+        self.options_dialog.setMinimumWidth(620)
+        self.options_dialog.resize(620, 310)
+        outer = QVBoxLayout(self.options_dialog)
+        self.options_body = QWidget()
+        outer.addWidget(self.options_body)
+        layout = QVBoxLayout(self.options_body)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.lock_line = QCheckBox('Khóa vị trí dòng theo kết quả đọc thử')
         self.lock_line.setChecked(True)
         layout.addWidget(self.lock_line)
@@ -481,6 +518,50 @@ class MainWindow(QMainWindow):
         self.update_color_display()
         colors.addStretch()
         layout.addLayout(colors)
+        self.brightness_check = QCheckBox('Lọc độ sáng nét chữ trước OCR')
+        self.brightness_check.setToolTip('Giảm nét xám mờ. Ngưỡng quá cao có thể làm mất chữ thật; xem ảnh sau lọc trước khi quét.')
+        layout.addWidget(self.brightness_check)
+        brightness_row = QHBoxLayout()
+        brightness_row.addWidget(QLabel('Độ sáng tối thiểu:'))
+        self.brightness_slider = QSlider(Qt.Horizontal)
+        self.brightness_slider.setRange(0, 255)
+        self.brightness_slider.setValue(200)
+        self.brightness_value = QSpinBox()
+        self.brightness_value.setRange(0, 255)
+        self.brightness_value.setValue(200)
+        self.brightness_slider.valueChanged.connect(self.brightness_value.setValue)
+        self.brightness_value.valueChanged.connect(self.brightness_slider.setValue)
+        self.brightness_value.valueChanged.connect(self.invalidate_preview)
+        self.brightness_check.toggled.connect(self.invalidate_preview)
+        brightness_row.addWidget(self.brightness_slider, 1)
+        brightness_row.addWidget(self.brightness_value)
+        layout.addLayout(brightness_row)
+        self.brightness_slider.setEnabled(False)
+        self.brightness_value.setEnabled(False)
+        self.filter_preview_panel = QWidget()
+        preview_layout = QVBoxLayout(self.filter_preview_panel)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        images = QHBoxLayout()
+        self.filter_original, self.filter_processed = FilterPreview(), FilterPreview()
+        for title, view in (('Vùng gốc', self.filter_original), ('Sau lọc · ảnh dùng cho OCR', self.filter_processed)):
+            column = QVBoxLayout()
+            column.addWidget(QLabel(title))
+            column.addWidget(view)
+            images.addLayout(column, 1)
+        preview_layout.addLayout(images)
+        self.filter_test_button = QPushButton('Đọc thử vùng này')
+        self.filter_test_button.clicked.connect(self.preview)
+        preview_layout.addWidget(self.filter_test_button)
+        self.filter_preview_result = QLabel()
+        self.filter_preview_result.setWordWrap(True)
+        self.filter_preview_result.setMaximumHeight(64)
+        preview_layout.addWidget(self.filter_preview_result)
+        layout.addWidget(self.filter_preview_panel)
+        self.filter_preview_panel.hide()
+        self.filter_preview_timer = QTimer(self)
+        self.filter_preview_timer.setSingleShot(True)
+        self.filter_preview_timer.setInterval(60)
+        self.filter_preview_timer.timeout.connect(self.update_filter_preview)
         device_row = QHBoxLayout()
         device_row.addWidget(QLabel('Chạy OCR bằng:'))
         self.ocr_device = QComboBox()
@@ -506,7 +587,34 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.button(QDialogButtonBox.Close).setText('Đóng')
         buttons.rejected.connect(self.options_dialog.reject)
-        layout.addWidget(buttons)
+        outer.addWidget(buttons)
+
+    def show_options(self):
+        self.update_filter_preview()
+        self.options_dialog.exec()
+
+    def update_filter_preview(self):
+        enabled = self.brightness_check.isChecked()
+        changed = self.filter_preview_panel.isHidden() == enabled
+        self.brightness_slider.setEnabled(enabled)
+        self.brightness_value.setEnabled(enabled)
+        self.filter_preview_panel.setVisible(enabled)
+        if enabled:
+            try:
+                cfg = self.settings(use_bands=False)
+                x, y, w, h = cfg.roi
+                crop = self.canvas.frame[y:y + h, x:x + w]
+                self.filter_original.set_frame(crop)
+                self.filter_processed.set_frame(prepare_ocr_image(crop, cfg))
+                self.filter_test_button.setEnabled(self.worker is None)
+                self.filter_preview_result.setText('Bấm Đọc thử vùng này để kiểm tra kết quả.')
+            except ValueError as error:
+                self.filter_original.set_frame(None)
+                self.filter_processed.set_frame(None)
+                self.filter_test_button.setEnabled(False)
+                self.filter_preview_result.setText(str(error))
+        if changed:
+            self.options_dialog.adjustSize()
 
     def invalidate_preview(self, *args):
         self.preview_bands, self.preview_lines = [], []
@@ -516,6 +624,7 @@ class MainWindow(QMainWindow):
         self.line_picker.hide()
         self.canvas.lines = []
         self.canvas.update()
+        self.filter_preview_timer.start()
 
     def select_bands(self, *args):
         self.preview_bands = []
@@ -597,6 +706,7 @@ class MainWindow(QMainWindow):
                 self.canvas.set_frame(frame)
                 self.current_time = milliseconds / 1000
                 self.time_label.setText(timestamp(self.current_time))
+                self.update_filter_preview()
 
     def settings(self, use_bands=True):
         if self.canvas.frame is None or not self.canvas.roi:
@@ -608,7 +718,8 @@ class MainWindow(QMainWindow):
                         line_bands=copy.deepcopy(self.preview_bands) if use_bands and self.lock_line.isChecked() else [],
                         color=self.selected_color if self.color_check.isChecked() else None,
                         algorithm='adaptive', boundary_precision=.1,
-                        device=self.ocr_device.currentData(), model_size=self.ocr_model.currentData())
+                        device=self.ocr_device.currentData(), model_size=self.ocr_model.currentData(),
+                        brightness_min=self.brightness_value.value() if self.brightness_check.isChecked() else None)
 
     def preview(self):
         try:
@@ -698,6 +809,8 @@ class MainWindow(QMainWindow):
     def start_job(self, mode, source, cfg):
         if self.worker is not None:
             return
+        self.filter_preview_timer.stop()
+        self.update_filter_preview()
         if self.engine is not None and (self.engine.device != cfg.device or self.engine.model_size != cfg.model_size):
             self.engine = None
         for widget in self.job_controls:
@@ -707,6 +820,8 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, 0)
         self.log.setPlainText(f'PP-OCRv6 {cfg.model_size.capitalize()} · {cfg.device.upper()}\n'
                               + ('Đang khởi tạo OCR…' if self.engine is None else 'Đang đọc phụ đề…'))
+        if mode == 'preview' and cfg.brightness_min is not None:
+            self.filter_preview_result.setText('Đang đọc thử…')
         self.worker = Worker(mode, source, cfg, self.engine)
         self.worker.done.connect(self.job_done)
         self.worker.failed.connect(self.job_failed)
@@ -724,6 +839,8 @@ class MainWindow(QMainWindow):
     def job_done(self, payload):
         self.engine, result, mode = payload
         if mode == 'preview':
+            if self.worker.cfg.brightness_min is not None:
+                self.filter_preview_result.setText(result.text or 'Không thấy chữ sau lọc. Thử giảm ngưỡng sáng hoặc chọn khung hình khác.')
             self.preview_lines, self.canvas.lines = result.lines, result.lines
             self.line_picker.blockSignals(True)
             self.line_picker.clear()
@@ -760,6 +877,8 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(1000)
 
     def job_failed(self, message):
+        if self.brightness_check.isChecked():
+            self.filter_preview_result.setText('Đọc thử chưa thành công. Xem thông báo ở cửa sổ chính.')
         self.log.setPlainText(message)
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(0)
