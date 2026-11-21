@@ -129,6 +129,13 @@ def self_test(report_path):
             archive.write(result_path, 'Video/result.sublens.json')
         if load_result(downloaded, video)[1] != cues:
             raise AssertionError('Bundled result ZIP import failed')
+        from dataclasses import asdict
+        window.brightness_check.setChecked(False)
+        window.canvas.roi = (0, 150, 960, 50)
+        window.apply_ocr_settings(load_result(downloaded, video)[0])
+        if asdict(window.settings()) != asdict(cfg):
+            raise AssertionError('Bundled import settings restore failed')
+        report['imported_settings_restored'] = True
         from subocr.resizing import resize_videos
         resized_folder, resized = resize_videos([video], report_path.parent, 640, 360)
         if len(resized) != 1 or (resized[0]['output']['width'], resized[0]['output']['height']) != (640, 360):

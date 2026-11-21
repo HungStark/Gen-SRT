@@ -118,6 +118,20 @@ class VideoCanvas(QWidget):
             self.roi_changed.emit()
 
 
+class ConfidenceSpinBox(QDoubleSpinBox):
+    def __init__(self):
+        super().__init__()
+        self.setDecimals(9)
+        self.setRange(0, 1)
+
+    def textFromValue(self, value):
+        # Preserve imported thresholds without filling the editor with trailing zeros.
+        text = f'{value:.9f}'.rstrip('0').rstrip('.')
+        if '.' not in text:
+            return text + '.00'
+        return text + '0' if len(text.rsplit('.', 1)[1]) == 1 else text
+
+
 class FilterPreview(QLabel):
     def __init__(self):
         super().__init__()
@@ -300,6 +314,7 @@ class MainWindow(QMainWindow):
         self.duration = self.current_time = 0.
         self.preview_bands, self.preview_lines, self.cues, self.undo_stack = [], [], [], []
         self.selected_color = self.last_scan_stats = None
+        self._ocr_settings = None
         self.result_language = 'zh'
         self.spell_checker = EnglishSpellChecker()
         self._rendering = self.close_pending = False
@@ -495,8 +510,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.lock_line)
         row = QHBoxLayout()
         row.addWidget(QLabel('Ngưỡng tin cậy OCR:'))
-        self.confidence = QDoubleSpinBox()
-        self.confidence.setRange(.1, .99)
+        self.confidence = ConfidenceSpinBox()
         self.confidence.setSingleStep(.05)
         self.confidence.setValue(.60)
         self.confidence.valueChanged.connect(self.invalidate_preview)
@@ -633,6 +647,11 @@ class MainWindow(QMainWindow):
         h = self.canvas.roi[3]
         for row in range(self.line_picker.count()):
             item = self.line_picker.item(row)
+            imported_band = item.data(Qt.UserRole + 1)
+            if imported_band is not None:
+                if item.checkState() == Qt.Checked:
+                    self.preview_bands.append(tuple(imported_band))
+                continue
             line = self.preview_lines[item.data(Qt.UserRole)]
             line.accepted = item.checkState() == Qt.Checked
             if line.accepted:
@@ -675,6 +694,7 @@ class MainWindow(QMainWindow):
         if self.capture:
             self.capture.release()
         self.capture, self.video_path = capture, str(Path(path).resolve())
+        self._ocr_settings = None
         fps = capture.get(cv2.CAP_PROP_FPS) or 25
         self.duration = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps
         self.slider.blockSignals(True)
@@ -713,17 +733,66 @@ class MainWindow(QMainWindow):
             raise ValueError('Mở video rồi kéo chọn vùng có phụ đề.')
         if self.color_check.isChecked() and self.selected_color is None:
             raise ValueError('Bấm Chọn màu… trong Tùy chọn hoặc chuột phải lên nét chữ để chọn màu; hoặc tắt lọc màu.')
-        return Settings(self.canvas.roi, self.language.currentData(), interval=.5,
+        base = self._ocr_settings or Settings(self.canvas.roi)
+        return replace(base, roi=self.canvas.roi, language=self.language.currentData(),
                         confidence=self.confidence.value(),
                         line_bands=copy.deepcopy(self.preview_bands) if use_bands and self.lock_line.isChecked() else [],
                         color=self.selected_color if self.color_check.isChecked() else None,
-                        algorithm='adaptive', boundary_precision=.1,
                         device=self.ocr_device.currentData(), model_size=self.ocr_model.currentData(),
                         brightness_min=self.brightness_value.value() if self.brightness_check.isChecked() else None)
 
+    def apply_ocr_settings(self, cfg):
+        """Restore a validated result configuration without signals erasing locked bands."""
+        controls = (self.language, self.confidence, self.lock_line, self.color_check,
+                    self.brightness_check, self.brightness_slider, self.brightness_value,
+                    self.ocr_device, self.ocr_model, self.line_picker)
+        blocked = [(widget, widget.blockSignals(True)) for widget in controls]
+        self.filter_preview_timer.stop()
+        try:
+            self._ocr_settings = copy.deepcopy(cfg)
+            self.canvas.roi = tuple(cfg.roi)
+            self.canvas.lines = []
+            self.preview_lines = []
+            self.preview_bands = copy.deepcopy(cfg.line_bands)
+            self.language.setCurrentIndex(self.language.findData(cfg.language))
+            self.confidence.setValue(cfg.confidence)
+            self.lock_line.setChecked(bool(cfg.line_bands))
+            self.selected_color = cfg.color
+            self.color_check.setChecked(cfg.color is not None)
+            self.update_color_display()
+            self.brightness_check.setChecked(cfg.brightness_min is not None)
+            brightness = 200 if cfg.brightness_min is None else cfg.brightness_min
+            self.brightness_slider.setValue(brightness)
+            self.brightness_value.setValue(brightness)
+            self.ocr_device.setCurrentIndex(self.ocr_device.findData(cfg.device))
+            self.ocr_model.setCurrentIndex(self.ocr_model.findData(cfg.model_size))
+            self.restore_line_bands(cfg.line_bands)
+        finally:
+            for widget, state in blocked:
+                widget.blockSignals(state)
+        self.canvas.update()
+        self.update_filter_preview()
+        self.progress_bar.setFormat(f'Quét · bước {cfg.interval:g} giây · %p%')
+
+    def restore_line_bands(self, bands):
+        self.preview_bands = copy.deepcopy(bands)
+        blocked = self.line_picker.blockSignals(True)
+        try:
+            self.line_picker.clear()
+            for index, band in enumerate(bands):
+                item = QListWidgetItem(f'Giữ dòng Colab {index + 1} · vị trí {band[0]:.1%}')
+                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                item.setCheckState(Qt.Checked)
+                item.setData(Qt.UserRole + 1, band)
+                self.line_picker.addItem(item)
+            self.line_picker.setVisible(bool(bands))
+        finally:
+            self.line_picker.blockSignals(blocked)
+
     def preview(self):
         try:
-            cfg = self.settings(use_bands=False)
+            # A recheck after import must use the scan's locked positions as well.
+            cfg = self.settings(use_bands=self._ocr_settings is not None)
         except ValueError as error:
             QMessageBox.information(self, 'Chọn vùng phụ đề', str(error))
             return
@@ -791,9 +860,10 @@ class MainWindow(QMainWindow):
             return
         self.commit_editor()
         if self.cues and QMessageBox.question(self, 'Thay kết quả hiện tại?',
-                                              'Nhập kết quả Colab sẽ thay danh sách phụ đề đang sửa. Tiếp tục?',
+                                              'Nhập kết quả Colab sẽ thay danh sách phụ đề và áp dụng cấu hình OCR của kết quả. Tiếp tục?',
                                               QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
+        self.apply_ocr_settings(cfg)
         self.cues, self.undo_stack = cues, []
         self.result_language = cfg.language
         self.last_scan_stats = stats
@@ -801,10 +871,11 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(1000)
         self.log.setPlainText(f'Đã nhập {len(cues)} đoạn từ kết quả Colab ({device.upper()}).\n'
+                              f'Đã áp dụng vùng đọc, ngôn ngữ, model, thiết bị, khóa dòng và các bộ lọc từ kết quả.\n'
                               f'OCR {stats.ocr_calls} lần · {stats.elapsed:.1f} giây. '
                               'Chỉnh sửa bảng bên phải rồi xuất SRT.'
                               + ('\nKhông tìm thấy sub phù hợp. Kiểm tra vùng chọn và ngôn ngữ.' if not cues else ''))
-        self.statusBar().showMessage('Đã nhập kết quả Colab. Có thể sửa chữ, xóa, gộp và xuất SRT.')
+        self.statusBar().showMessage('Đã nhập kết quả và áp dụng cấu hình OCR từ Colab.')
 
     def start_job(self, mode, source, cfg):
         if self.worker is not None:
@@ -818,6 +889,7 @@ class MainWindow(QMainWindow):
         self.table.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.progress_bar.setRange(0, 0)
+        self.progress_bar.setFormat(f'Quét · bước {cfg.interval:g} giây · %p%')
         self.log.setPlainText(f'PP-OCRv6 {cfg.model_size.capitalize()} · {cfg.device.upper()}\n'
                               + ('Đang khởi tạo OCR…' if self.engine is None else 'Đang đọc phụ đề…'))
         if mode == 'preview' and cfg.brightness_min is not None:
@@ -839,21 +911,28 @@ class MainWindow(QMainWindow):
     def job_done(self, payload):
         self.engine, result, mode = payload
         if mode == 'preview':
-            if self.worker.cfg.brightness_min is not None:
+            cfg = self.worker.cfg if self.worker is not None else self.settings(use_bands=False)
+            if cfg.brightness_min is not None:
                 self.filter_preview_result.setText(result.text or 'Không thấy chữ sau lọc. Thử giảm ngưỡng sáng hoặc chọn khung hình khác.')
-            self.preview_lines, self.canvas.lines = result.lines, result.lines
-            self.line_picker.blockSignals(True)
-            self.line_picker.clear()
-            for index, line in enumerate(result.lines):
-                if line.accepted:
-                    item = QListWidgetItem(f'Giữ dòng: {line.text}')
-                    item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                    item.setCheckState(Qt.Checked)
-                    item.setData(Qt.UserRole, index)
-                    self.line_picker.addItem(item)
-            self.line_picker.blockSignals(False)
-            self.line_picker.setVisible(self.line_picker.count() > 0)
-            self.select_bands()
+            self.canvas.lines = result.lines
+            if self._ocr_settings is not None and cfg.line_bands:
+                self.preview_lines = []
+                self.restore_line_bands(cfg.line_bands)
+                self.canvas.update()
+            else:
+                self.preview_lines = result.lines
+                self.line_picker.blockSignals(True)
+                self.line_picker.clear()
+                for index, line in enumerate(result.lines):
+                    if line.accepted:
+                        item = QListWidgetItem(f'Giữ dòng: {line.text}')
+                        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                        item.setCheckState(Qt.Checked)
+                        item.setData(Qt.UserRole, index)
+                        self.line_picker.addItem(item)
+                self.line_picker.blockSignals(False)
+                self.line_picker.setVisible(self.line_picker.count() > 0)
+                self.select_bands()
             self.log.setPlainText('\n'.join(f'{"GIỮ" if line.accepted else "LOẠI"} · {line.score:.0%} · {line.text}' for line in result.lines)
                                   or 'Không thấy chữ. Hãy thử khung hình khác hoặc khoanh lại vùng sub.')
             if not result.text and result.lines:
@@ -866,7 +945,7 @@ class MainWindow(QMainWindow):
             self.fill_table()
             stats = self.last_scan_stats
             self.log.setPlainText(f'Đã quét xong: {len(result)} đoạn. Chỉnh sửa ở bảng bên phải.\n'
-                                  f'OCR {stats.ocr_calls} lần · {stats.elapsed:.1f} giây · bước quét 0,5 giây.')
+                                  f'OCR {stats.ocr_calls} lần · {stats.elapsed:.1f} giây · bước quét {self.worker.cfg.interval:g} giây.')
             if stats.stabilized_reads or stats.merged_duplicates:
                 self.log.appendPlainText(f'Ổn định {stats.stabilized_reads} kết quả OCR dao động; '
                                          f'gộp {stats.merged_duplicates} đoạn trùng liền nhau.')

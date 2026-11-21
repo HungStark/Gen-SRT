@@ -66,6 +66,10 @@ Trong **Tùy chọn…**, chọn **CPU** hoặc **GPU** và model **Tiny**, **Sm
 
 Gói Colab mới mang theo ngưỡng đã chọn và xử lý giống app; ô 2 hiển thị ngưỡng và ô 4 ghi vào log khi chạy. Cần xuất lại gói sau khi đổi bộ lọc. Kết quả Colab cũ vẫn nhập được, bộ lọc mới mặc định tắt nếu cấu hình cũ chưa có trường này. Bộ lọc phù hợp nét phụ đề sáng trên nền tối; logo sáng giống phụ đề hoặc nét chồng lên nhau vẫn có thể gây lỗi, nên thử nhiều khung hình trước khi quét cả video.
 
+Khi **nhập kết quả Colab bằng ZIP hoặc JSON**, app áp dụng cấu hình đã lưu trong kết quả: vùng đọc, ngôn ngữ, ngưỡng tin cậy, màu mẫu, ngưỡng sáng, vị trí khóa dòng, cỡ model và CPU/GPU. Các tham số không có ô chỉnh riêng (dung sai màu, bước quét, thuật toán, thời lượng tối thiểu và độ chính xác biên) cũng được giữ cho lượt quét hoặc gói xuất tiếp theo. Có thể bỏ tích từng dòng khóa đã nhập trong danh sách dưới khung đọc. Hủy nhập hoặc chọn tệp không hợp lệ không thay cấu hình hiện tại. CPU/GPU là lựa chọn thiết bị; GPU trên Windows vẫn dùng DirectML, trên Colab dùng CUDA.
+
+Đọc thử sau khi nhập dùng cả vị trí khóa dòng đã lưu; khung hình trống không làm mất các vị trí này. Có thể bỏ tích khóa dòng để chọn lại vị trí bằng một lượt đọc thử mới.
+
 ## Sửa, xóa và gộp kết quả
 
 **Sửa:** chọn một dòng và bấm **Sửa chữ**, hoặc nhấp đúp ô Nội dung. Hỗ trợ chữ nhiều dòng; Enter xuống dòng, **Ctrl+Enter** lưu, Escape hủy. Bấm ra khỏi ô cũng lưu thay đổi. Có thể nhấp đúp ô Bắt đầu/Kết thúc để sửa thời gian bằng số giây (`12.350`) hoặc dạng `00:00:12,350`.
