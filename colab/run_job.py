@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 from dataclasses import asdict
 from pathlib import Path
 import sys
@@ -30,6 +31,9 @@ def run(job_path, video_path, output_dir, use_cuda=True):
         if 'CUDAExecutionProvider' not in ort.get_available_providers():
             raise RuntimeError('Chưa có CUDAExecutionProvider. Chọn runtime GPU rồi chạy lại ô cài đặt.')
     print(f'Đang nạp PP-OCRv6 {cfg.model_size} · {cfg.device.upper()}…', flush=True)
+    print('Kiểm chứng phụ đề nghi vấn:', cfg.verify_subtitles, flush=True)
+    if cfg.subtitle_style:
+        print(f'Đối chiếu mẫu hình thức từ {cfg.subtitle_style["samples"]} dòng.', flush=True)
     if cfg.brightness_min is not None:
         print(f'Lọc độ sáng trước OCR: {cfg.brightness_min}/255', flush=True)
     engine = OcrEngine(cfg.device, cfg.model_size)
@@ -44,12 +48,20 @@ def run(job_path, video_path, output_dir, use_cuda=True):
             print(f'{time:.1f}/{total:.1f} giây · {count} đoạn · {text[:80]!r}', flush=True)
             last_print = now
 
-    cues = extract(video_path, cfg, engine, threading.Event(), progress, stats)
+    reviews = []
+    cues = extract(video_path, cfg, engine, threading.Event(), progress, stats, review_candidates=reviews)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     result_path = output_dir / 'result.sublens.json'
-    write_result(result_path, job, cues, stats, 'cuda' if use_cuda else 'cpu')
+    write_result(result_path, job, cues, stats, 'cuda' if use_cuda else 'cpu', review_candidates=reviews)
     write_srt(output_dir / f'result.{cfg.language}.srt', cues)
+    if reviews:
+        with (output_dir / 'can_kiem_tra.csv').open('w', encoding='utf-8-sig', newline='') as stream:
+            writer = csv.writer(stream)
+            writer.writerow(['Bắt đầu (giây)', 'Kết thúc (giây)', 'Nội dung', 'Tin cậy', 'Lý do'])
+            for item in reviews:
+                writer.writerow([item.cue.start, item.cue.end, item.cue.text, item.cue.confidence, item.reason])
+        print(f'{len(reviews)} đoạn nghi vấn được giữ trong JSON và can_kiem_tra.csv, chưa đưa vào SRT.', flush=True)
     print(f'Hoàn tất: {len(cues)} đoạn, {stats.elapsed:.1f} giây. Kết quả: {result_path}', flush=True)
     return result_path
 

@@ -146,7 +146,7 @@ cells = [
     bundle = Path(next(iter(uploaded)))
     del uploaded
     required = {'job.json', 'subocr/__init__.py', 'subocr/core.py', 'subocr/video.py',
-                'subocr/editing.py', 'subocr/colab.py', 'subocr/ocr_models.py', 'colab/run_job.py'}
+                'subocr/editing.py', 'subocr/colab.py', 'subocr/ocr_models.py', 'subocr/verification.py', 'colab/run_job.py'}
     model_names = {f'models/PP-OCRv6_{task}_{size}.onnx'
                    for size in ('tiny', 'small', 'medium') for task in ('det', 'rec')}
     allowed = required | model_names
@@ -173,6 +173,9 @@ cells = [
         raise ValueError('Gói thiếu model PP-OCRv6 đã chọn. Xuất lại từ app mới.')
     print('Model: PP-OCRv6', cfg.model_size)
     print('Ngưỡng sáng trước OCR:', getattr(cfg, 'brightness_min', None))
+    print('Kiểm chứng phụ đề nghi vấn:', getattr(cfg, 'verify_subtitles', True))
+    style = getattr(cfg, 'subtitle_style', None)
+    print('Mẫu hình thức phụ đề:', str(style['samples']) + ' dòng' if style else 'chưa lấy mẫu')
     if job.get('reusable', False):
         print('Gói dùng cho nhiều video · video mẫu:', job['video']['name'])
         print('Kích thước yêu cầu:', job['video']['width'], '×', job['video']['height'])
@@ -278,7 +281,10 @@ cells = [
         raise RuntimeError('Thiếu tệp SRT của lượt quét này. Kiểm tra log ô 4 trước khi tải.')
     download_zip = output.parent / (output.name + '.zip')
     with zipfile.ZipFile(download_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for source in (result_json, result_srt):
+        sources = [result_json, result_srt]
+        if (output / 'can_kiem_tra.csv').is_file():
+            sources.append(output / 'can_kiem_tra.csv')
+        for source in sources:
             archive.write(source, arcname=output.name + '/' + source.name)
     files.download(str(download_zip))
     print('Đã tải cả JSON và SRT trong:', download_zip.name)

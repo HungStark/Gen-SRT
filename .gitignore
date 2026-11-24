@@ -7,3 +7,5 @@ test_artifacts/
 sublens.log
 build/
 dist/
+scan_results/
+scan_results/

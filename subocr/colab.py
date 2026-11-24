@@ -15,11 +15,12 @@ import zipfile
 from .core import Cue, Settings
 from .editing import cue_errors
 from .ocr_models import model_files, model_paths
+from .verification import reviews_to_data, validate_reviews, validate_style
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = 1
 SOURCE_FILES = ('subocr/__init__.py', 'subocr/core.py', 'subocr/video.py',
-                'subocr/editing.py', 'subocr/colab.py', 'subocr/ocr_models.py', 'colab/run_job.py')
+                'subocr/editing.py', 'subocr/colab.py', 'subocr/ocr_models.py', 'subocr/verification.py', 'colab/run_job.py')
 
 
 class VideoMismatchError(ValueError):
@@ -104,11 +105,15 @@ def validate_job(data):
     raw = data.get('settings')
     # Schema 1 results exported before PP-OCRv6 remain importable.
     if isinstance(raw, dict):
-        raw = {'device': 'cpu', 'model_size': 'small', 'brightness_min': None, **raw}
+        raw = {'device': 'cpu', 'model_size': 'small', 'brightness_min': None,
+               'verify_subtitles': True, 'subtitle_style': None, **raw}
     if not isinstance(raw, dict) or set(raw) != {f.name for f in fields(Settings)}:
         raise ValueError('Cấu hình OCR không hợp lệ.')
     if raw['device'] not in ('cpu', 'gpu') or raw['model_size'] not in ('tiny', 'small', 'medium'):
         raise ValueError('Thiết bị hoặc model OCR không hợp lệ.')
+    if type(raw['verify_subtitles']) is not bool:
+        raise ValueError('Chế độ kiểm chứng phụ đề không hợp lệ.')
+    raw['subtitle_style'] = validate_style(raw['subtitle_style'])
     roi = raw['roi']
     if not isinstance(roi, (list, tuple)) or len(roi) != 4 or any(type(v) is not int for v in roi):
         raise ValueError('Vùng phụ đề không hợp lệ.')
@@ -224,10 +229,11 @@ def export_bundle(parent, video_path, cfg, width, height, duration, reusable=Fal
     return folder
 
 
-def write_result(path, job, cues, stats, device):
+def write_result(path, job, cues, stats, device, review_candidates=None):
     validate_job(job)
     data = {'schema': SCHEMA, 'kind': 'sublens-colab-result', 'job': job,
-            'cues': [asdict(cue) for cue in cues], 'stats': asdict(stats), 'device': device}
+            'cues': [asdict(cue) for cue in cues], 'stats': asdict(stats), 'device': device,
+            'review_candidates': reviews_to_data(review_candidates or [])}
     validate_result(data)
     write_json(path, data)
 
@@ -263,8 +269,9 @@ def validate_result(data):
         _number(value, key, 0, 10**15)
         if key != 'elapsed' and type(value) is not int:
             raise ValueError('Số đếm thống kê không hợp lệ.')
-    if data.get('device') not in ('cuda', 'cpu'):
+    if data.get('device') not in ('cuda', 'cpu', 'dml'):
         raise ValueError('Thông tin thiết bị OCR không hợp lệ.')
+    validate_reviews(data.get('review_candidates', []), data['job']['video']['duration'])
     return cfg, cues, ScanStats(**stats)
 
 
@@ -279,3 +286,8 @@ def load_result(path, video_path):
                          'Dữ liệu video không khớp. Mở đúng tệp đã đưa lên Colab, chưa cắt hoặc chuyển mã. '
                          'Tên thư mục kết quả chỉ để đặt tên; đổi tên tệp không ảnh hưởng việc đối chiếu.') from error
     return cfg, cues, stats, data['device']
+
+
+def load_review_candidates(path):
+    data = read_result_data(path)
+    return validate_reviews(data.get('review_candidates', []), data['job']['video']['duration'])

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
+from dataclasses import asdict, replace
 import logging
 from pathlib import Path
 import threading
 import zipfile
+import uuid
 
 import cv2
 from PySide6.QtCore import Qt, QThread, Signal, QRectF, QSize, QEvent, QTimer
@@ -22,7 +23,8 @@ from .core import OcrEngine, Settings, write_srt, timestamp, prepare_ocr_image
 from .editing import parse_time, cue_errors, consecutive_rows, merge_cues
 from .review import EnglishSpellChecker, ACCEPTED_WORDS_PATH, accepted_words, review_rows, confidence_label
 from .video import extract, Cancelled, ScanStats
-from .colab import export_bundle, load_result
+from .colab import (export_bundle, load_result, load_review_candidates, write_result, video_metadata, SCHEMA)
+from .verification import risk_reason, partition_imported, capture_style
 
 
 class VideoCanvas(QWidget):
@@ -196,6 +198,7 @@ class Worker(QThread):
         super().__init__()
         self.mode, self.source, self.cfg, self.engine = mode, source, cfg, engine
         self.cancel, self.stats = threading.Event(), ScanStats()
+        self.review_candidates = []
 
     def run(self):
         try:
@@ -206,7 +209,7 @@ class Worker(QThread):
                 raise Cancelled()
             result = self.engine.read(self.source, self.cfg) if self.mode == 'preview' else extract(
                 self.source, self.cfg, self.engine, self.cancel,
-                lambda *values: self.progress.emit(*values), stats=self.stats)
+                lambda *values: self.progress.emit(*values), stats=self.stats, review_candidates=self.review_candidates)
             self.done.emit((self.engine, result, self.mode))
         except Cancelled:
             self.failed.emit('Đã dừng lượt quét. Kết quả trước đó vẫn được giữ.')
@@ -315,6 +318,15 @@ class MainWindow(QMainWindow):
         self.preview_bands, self.preview_lines, self.cues, self.undo_stack = [], [], [], []
         self.selected_color = self.last_scan_stats = None
         self._ocr_settings = None
+        self.review_candidates = []
+        self.last_result_settings = None
+        self.last_result_device = 'cpu'
+        self.subtitle_style = None
+        self._last_preview_frame = None
+        self._last_preview_lines = []
+        self._last_preview_time = None
+        self._last_preview_roi = None
+        self._capture_style_pending = False
         self.result_language = 'zh'
         self.spell_checker = EnglishSpellChecker()
         self._rendering = self.close_pending = False
@@ -417,7 +429,11 @@ class MainWindow(QMainWindow):
         heading = QHBoxLayout()
         self.result_label = QLabel('Phụ đề · 0 đoạn')
         self.result_label.setObjectName('heading')
+        self.result_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         heading.addWidget(self.result_label, 1)
+        self.review_button = QPushButton('Cần kiểm tra (0)')
+        self.review_button.clicked.connect(self.open_verification)
+        heading.addWidget(self.review_button)
         self.export_button = QPushButton('Xuất SRT…')
         self.export_button.clicked.connect(self.export)
         heading.addWidget(self.export_button)
@@ -532,6 +548,23 @@ class MainWindow(QMainWindow):
         self.update_color_display()
         colors.addStretch()
         layout.addLayout(colors)
+        self.verify_subtitles_check = QCheckBox('Kiểm chứng phụ đề nghi vấn')
+        self.verify_subtitles_check.setChecked(True)
+        self.verify_subtitles_check.setToolTip('Đối chiếu thêm khung hình và tách kết quả chỉ có số hoặc 1–2 ký tự để duyệt trước khi xuất SRT.')
+        layout.addWidget(self.verify_subtitles_check)
+        sample_row = QHBoxLayout()
+        self.capture_style_button = QPushButton('Lấy mẫu hình thức phụ đề')
+        self.capture_style_button.setToolTip('Chọn khung có phụ đề thật. Có thể Đọc thử rồi chỉ tích các dòng phụ đề trước khi lấy mẫu. Lấy thêm khung để bổ sung mẫu.')
+        self.capture_style_button.clicked.connect(self.capture_current_style)
+        sample_row.addWidget(self.capture_style_button)
+        self.clear_style_button = QPushButton('Xóa mẫu')
+        self.clear_style_button.clicked.connect(self.clear_subtitle_style)
+        sample_row.addWidget(self.clear_style_button)
+        layout.addLayout(sample_row)
+        self.style_label = QLabel('Chưa lấy mẫu hình thức phụ đề')
+        self.style_label.setWordWrap(True)
+        layout.addWidget(self.style_label)
+        self.update_style_label()
         self.brightness_check = QCheckBox('Lọc độ sáng nét chữ trước OCR')
         self.brightness_check.setToolTip('Giảm nét xám mờ. Ngưỡng quá cao có thể làm mất chữ thật; xem ảnh sau lọc trước khi quét.')
         layout.addWidget(self.brightness_check)
@@ -631,6 +664,8 @@ class MainWindow(QMainWindow):
             self.options_dialog.adjustSize()
 
     def invalidate_preview(self, *args):
+        self._last_preview_frame = None
+        self._last_preview_lines = []
         self.preview_bands, self.preview_lines = [], []
         self.line_picker.blockSignals(True)
         self.line_picker.clear()
@@ -695,6 +730,9 @@ class MainWindow(QMainWindow):
             self.capture.release()
         self.capture, self.video_path = capture, str(Path(path).resolve())
         self._ocr_settings = None
+        self.subtitle_style = None
+        self._capture_style_pending = False
+        self.update_style_label()
         fps = capture.get(cv2.CAP_PROP_FPS) or 25
         self.duration = capture.get(cv2.CAP_PROP_FRAME_COUNT) / fps
         self.slider.blockSignals(True)
@@ -708,6 +746,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_frame(frame)
         self.invalidate_preview()
         self.cues, self.undo_stack, self.last_scan_stats = [], [], None
+        self.review_candidates, self.last_result_settings = [], None
         self.fill_table()
         self.selected_color = None
         self.color_check.setChecked(False)
@@ -739,17 +778,25 @@ class MainWindow(QMainWindow):
                         line_bands=copy.deepcopy(self.preview_bands) if use_bands and self.lock_line.isChecked() else [],
                         color=self.selected_color if self.color_check.isChecked() else None,
                         device=self.ocr_device.currentData(), model_size=self.ocr_model.currentData(),
+                        verify_subtitles=self.verify_subtitles_check.isChecked(),
+                        subtitle_style=copy.deepcopy(self.subtitle_style),
                         brightness_min=self.brightness_value.value() if self.brightness_check.isChecked() else None)
 
     def apply_ocr_settings(self, cfg):
         """Restore a validated result configuration without signals erasing locked bands."""
-        controls = (self.language, self.confidence, self.lock_line, self.color_check,
+        controls = (self.language, self.confidence, self.lock_line, self.color_check, self.verify_subtitles_check,
                     self.brightness_check, self.brightness_slider, self.brightness_value,
                     self.ocr_device, self.ocr_model, self.line_picker)
         blocked = [(widget, widget.blockSignals(True)) for widget in controls]
         self.filter_preview_timer.stop()
         try:
             self._ocr_settings = copy.deepcopy(cfg)
+            self.subtitle_style = copy.deepcopy(cfg.subtitle_style)
+            self._last_preview_frame = None
+            self._last_preview_lines = []
+            self._capture_style_pending = False
+            self.update_style_label()
+            self.verify_subtitles_check.setChecked(cfg.verify_subtitles)
             self.canvas.roi = tuple(cfg.roi)
             self.canvas.lines = []
             self.preview_lines = []
@@ -773,6 +820,50 @@ class MainWindow(QMainWindow):
         self.canvas.update()
         self.update_filter_preview()
         self.progress_bar.setFormat(f'Quét · bước {cfg.interval:g} giây · %p%')
+
+    def update_style_label(self):
+        if self.subtitle_style:
+            value = self.subtitle_style
+            color = '#%02X%02X%02X' % tuple(round(value[key]) for key in ('red', 'green', 'blue'))
+            self.style_label.setText(f'Mẫu từ {value["samples"]} dòng · cao {value["height_px"]:.1f} px · màu nét {color}')
+            self.style_label.setToolTip(f'Độ dày nét tương đối: {value["stroke"]:.3f}\n'
+                                       f'Tương phản: {value["contrast"]:.1f}/255 · Tỉ lệ nét: {value["fill"]:.1%}')
+        else:
+            self.style_label.setText('Chưa lấy mẫu hình thức phụ đề')
+            self.style_label.setToolTip('')
+        self.clear_style_button.setEnabled(self.subtitle_style is not None)
+
+    def clear_subtitle_style(self):
+        self.subtitle_style = None
+        self.update_style_label()
+
+    def capture_current_style(self):
+        if self.canvas.frame is None or not self.canvas.roi:
+            QMessageBox.information(self, 'Cần chọn phụ đề', 'Mở video và chọn vùng có phụ đề thật trước khi lấy mẫu.')
+            return
+        fresh = (self._last_preview_frame is not None and self._last_preview_time == self.current_time
+                 and self._last_preview_roi == tuple(self.canvas.roi))
+        if not fresh:
+            self._capture_style_pending = True
+            self.preview()
+            if self.worker is None:
+                self._capture_style_pending = False
+            return
+        self.capture_style_from_preview()
+
+    def capture_style_from_preview(self):
+        try:
+            cfg = self.settings()
+            lines = self._last_preview_lines
+            if cfg.line_bands:
+                h = cfg.roi[3]
+                lines = [line for line in lines if any(abs((line.box[1]+line.box[3])/(2*h)-cy)
+                         < max(.045, bh*.65) for cy, bh in cfg.line_bands)]
+            self.subtitle_style = capture_style(self._last_preview_frame, lines, cfg, self.subtitle_style)
+            self.update_style_label()
+            self.log.appendPlainText('Đã lấy mẫu hình thức từ các dòng phụ đề được chọn; mẫu sẽ được lưu vào gói Colab.')
+        except ValueError as error:
+            QMessageBox.warning(self, 'Chưa lấy được mẫu', str(error))
 
     def restore_line_bands(self, bands):
         self.preview_bands = copy.deepcopy(bands)
@@ -855,15 +946,22 @@ class MainWindow(QMainWindow):
             return
         try:
             cfg, cues, stats, device = load_result(path, self.video_path)
+            reviews = load_review_candidates(path)
+            if cfg.verify_subtitles:
+                cues = partition_imported(cues, reviews)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, 'Không nhập được kết quả Colab', str(error))
             return
         self.commit_editor()
-        if self.cues and QMessageBox.question(self, 'Thay kết quả hiện tại?',
+        if (self.cues or self.review_candidates) and QMessageBox.question(self, 'Thay kết quả hiện tại?',
                                               'Nhập kết quả Colab sẽ thay danh sách phụ đề và áp dụng cấu hình OCR của kết quả. Tiếp tục?',
                                               QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self.apply_ocr_settings(cfg)
+        reviews.sort(key=lambda item: item.cue.start)
+        self.review_candidates = reviews
+        self.last_result_settings = copy.deepcopy(cfg)
+        self.last_result_device = device
         self.cues, self.undo_stack = cues, []
         self.result_language = cfg.language
         self.last_scan_stats = stats
@@ -871,6 +969,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(1000)
         self.log.setPlainText(f'Đã nhập {len(cues)} đoạn từ kết quả Colab ({device.upper()}).\n'
+                              + (f'{len(reviews)} đoạn nghi vấn được giữ ở Cần kiểm tra, chưa đưa vào SRT.\n' if reviews else '') +
                               f'Đã áp dụng vùng đọc, ngôn ngữ, model, thiết bị, khóa dòng và các bộ lọc từ kết quả.\n'
                               f'OCR {stats.ocr_calls} lần · {stats.elapsed:.1f} giây. '
                               'Chỉnh sửa bảng bên phải rồi xuất SRT.'
@@ -912,6 +1011,11 @@ class MainWindow(QMainWindow):
         self.engine, result, mode = payload
         if mode == 'preview':
             cfg = self.worker.cfg if self.worker is not None else self.settings(use_bands=False)
+            self._last_preview_frame = (self.worker.source if self.worker is not None and hasattr(self.worker, 'source')
+                                        else self.canvas.frame).copy()
+            self._last_preview_lines = result.lines
+            self._last_preview_time = self.current_time
+            self._last_preview_roi = tuple(cfg.roi)
             if cfg.brightness_min is not None:
                 self.filter_preview_result.setText(result.text or 'Không thấy chữ sau lọc. Thử giảm ngưỡng sáng hoặc chọn khung hình khác.')
             self.canvas.lines = result.lines
@@ -927,7 +1031,8 @@ class MainWindow(QMainWindow):
                     if line.accepted:
                         item = QListWidgetItem(f'Giữ dòng: {line.text}')
                         item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                        item.setCheckState(Qt.Checked)
+                        suspect = cfg.verify_subtitles and bool(risk_reason(line.text))
+                        item.setCheckState(Qt.Unchecked if suspect else Qt.Checked)
                         item.setData(Qt.UserRole, index)
                         self.line_picker.addItem(item)
                 self.line_picker.blockSignals(False)
@@ -937,9 +1042,17 @@ class MainWindow(QMainWindow):
                                   or 'Không thấy chữ. Hãy thử khung hình khác hoặc khoanh lại vùng sub.')
             if not result.text and result.lines:
                 self.log.appendPlainText('Kiểm tra ngôn ngữ, ngưỡng OCR hoặc màu mẫu trong Tùy chọn.')
+            if cfg.verify_subtitles and any(risk_reason(line.text) for line in result.lines):
+                self.log.appendPlainText('Dòng chỉ có số hoặc 1–2 ký tự cần xác nhận. Không dùng khung không có phụ đề thật để lấy mẫu khóa dòng.')
             self.statusBar().showMessage('Đọc thử xong. Bỏ tích chữ trong cảnh nếu có, rồi bấm Đọc cả video.')
+            if self._capture_style_pending:
+                self._capture_style_pending = False
+                self.capture_style_from_preview()
         else:
             self.cues, self.undo_stack = result, []
+            self.review_candidates = self.worker.review_candidates
+            self.last_result_settings = copy.deepcopy(self.worker.cfg)
+            self.last_result_device = {'DmlExecutionProvider': 'dml', 'CUDAExecutionProvider': 'cuda'}.get(self.engine.provider, 'cpu')
             self.result_language = self.worker.cfg.language
             self.last_scan_stats = self.worker.stats
             self.fill_table()
@@ -949,6 +1062,17 @@ class MainWindow(QMainWindow):
             if stats.stabilized_reads or stats.merged_duplicates:
                 self.log.appendPlainText(f'Ổn định {stats.stabilized_reads} kết quả OCR dao động; '
                                          f'gộp {stats.merged_duplicates} đoạn trùng liền nhau.')
+            if self.review_candidates:
+                self.log.appendPlainText(f'{len(self.review_candidates)} đoạn nghi vấn ở Cần kiểm tra, chưa đưa vào SRT.')
+                try:
+                    folder = ACCEPTED_WORDS_PATH.parent / 'scan_results'
+                    folder.mkdir(exist_ok=True)
+                    saved = folder / f'{Path(self.video_path).stem}_{uuid.uuid4().hex[:8]}.sublens.json'
+                    self.write_current_result(saved)
+                    self.log.appendPlainText(f'Đã lưu kết quả và nghi vấn để mở lại: {saved}')
+                except (OSError, ValueError):
+                    logging.exception('Cannot autosave scan review results')
+                    self.log.appendPlainText('Chưa tự lưu được. Mở Cần kiểm tra → Lưu JSON kết quả để giữ lại nghi vấn.')
             if not result:
                 self.log.appendPlainText('Không tìm thấy sub phù hợp. Kiểm tra vùng chọn và ngôn ngữ.')
             self.statusBar().showMessage('Quét hoàn tất. Có thể sửa chữ, xóa hoặc gộp các đoạn liền nhau.')
@@ -956,6 +1080,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(1000)
 
     def job_failed(self, message):
+        self._capture_style_pending = False
         if self.brightness_check.isChecked():
             self.filter_preview_result.setText('Đọc thử chưa thành công. Xem thông báo ở cửa sổ chính.')
         self.log.setPlainText(message)
@@ -992,6 +1117,8 @@ class MainWindow(QMainWindow):
         self.merge_button.setEnabled(ready and consecutive_rows(rows))
         self.merge_button.setToolTip('Chọn ít nhất hai đoạn liền nhau bằng Shift/Ctrl để gộp.')
         self.undo_button.setEnabled(ready and bool(self.undo_stack))
+        self.review_button.setText(f'Cần kiểm tra ({len(self.review_candidates)})')
+        self.review_button.setEnabled(ready and bool(self.review_candidates))
 
     def fill_table(self, selected=None):
         self._rendering = True
@@ -1035,7 +1162,7 @@ class MainWindow(QMainWindow):
         self.table.blockSignals(blocked)
 
     def store_undo(self):
-        self.undo_stack.append(copy.deepcopy(self.cues))
+        self.undo_stack.append((copy.deepcopy(self.cues), copy.deepcopy(self.review_candidates)))
         self.undo_stack = self.undo_stack[-30:]
 
     def edit_cell(self, item):
@@ -1116,9 +1243,53 @@ class MainWindow(QMainWindow):
         if self.worker is None and self.undo_stack:
             self.commit_editor()
             rows = self.selected_rows()
-            self.cues = self.undo_stack.pop()
+            self.cues, self.review_candidates = self.undo_stack.pop()
             self.fill_table(selected=rows[0] if rows else 0)
             self.statusBar().showMessage('Đã hoàn tác thay đổi gần nhất.')
+
+    def open_verification(self):
+        if self.worker is None and self.review_candidates:
+            from .verification_ui import VerificationDialog
+            dialog = VerificationDialog(self)
+            dialog.exec()
+            dialog.deleteLater()
+
+    def accept_review_candidates(self, rows):
+        if not rows or self.worker is not None:
+            return False
+        selected = set(rows)
+        combined = sorted([*self.cues, *(replace(self.review_candidates[row].cue, edited=True, review=False)
+                                       for row in rows)], key=lambda cue: cue.start)
+        if cue_errors(combined):
+            QMessageBox.warning(self, 'Chưa giữ được', 'Thời gian trùng đoạn hiện có hoặc nội dung không hợp lệ. Sửa thời gian/chữ trước khi giữ.')
+            return False
+        self.store_undo()
+        self.cues = combined
+        self.review_candidates = [item for row, item in enumerate(self.review_candidates) if row not in selected]
+        self.fill_table()
+        return True
+
+    def discard_review_candidates(self, rows):
+        if rows and self.worker is None:
+            self.store_undo()
+            selected = set(rows)
+            self.review_candidates = [item for row, item in enumerate(self.review_candidates) if row not in selected]
+            self.fill_table()
+
+    def write_current_result(self, path):
+        cfg = self.last_result_settings or self.settings()
+        job = dict(schema=SCHEMA, kind='sublens-colab-job', job_id=uuid.uuid4().hex, reusable=False,
+                   ocr='PP-OCRv6', video=video_metadata(self.video_path), settings=asdict(cfg))
+        write_result(path, job, self.cues, self.last_scan_stats or ScanStats(), self.last_result_device, self.review_candidates)
+
+    def save_review_result(self):
+        path, _ = QFileDialog.getSaveFileName(self, 'Lưu kết quả và nghi vấn',
+                                             str(Path(self.video_path).with_suffix('.sublens.json')), 'Kết quả SubLens (*.sublens.json)')
+        if path:
+            try:
+                self.write_current_result(path)
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, 'Chưa lưu được kết quả', str(error))
 
     def table_menu(self, pos):
         menu = QMenu(self)
@@ -1135,6 +1306,10 @@ class MainWindow(QMainWindow):
     def export(self):
         self.commit_editor()
         if not self.cues or self.worker is not None:
+            return
+        if self.review_candidates and QMessageBox.question(self, 'Còn phụ đề nghi vấn',
+                f'{len(self.review_candidates)} đoạn chưa được xác nhận sẽ không có trong SRT. Tiếp tục xuất các đoạn đã giữ?',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         errors = cue_errors(self.cues)
         if errors:

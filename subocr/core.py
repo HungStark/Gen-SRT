@@ -60,6 +60,8 @@ class Settings:
     device: str = 'cpu'
     model_size: str = 'small'
     brightness_min: int | None = None
+    verify_subtitles: bool = True
+    subtitle_style: dict | None = None
 
 
 def ocr_brightness_mask(image: np.ndarray, cfg: Settings):
@@ -335,7 +337,7 @@ class OcrEngine:
                 # Require the selected color near actual glyph edges, not just somewhere in the crop.
                 color_ok = float((near * (edges > 0)).sum()) / max(1, (edges > 0).sum()) > .22
             # Scene lettering with a steep baseline is unlikely to be a horizontal subtitle.
-            numeric_in_band = bool(cfg.line_bands) and band_ok and bool(re.search(r'\d', text)) and not has_han(text) and not re.search('[a-zA-Z]', text)
+            numeric_in_band = (bool(cfg.line_bands) or cfg.verify_subtitles) and band_ok and bool(re.search(r'\d', text)) and not has_han(text) and not re.search('[a-zA-Z]', text)
             candidate = (matches_language(text, cfg.language) or numeric_in_band) and band_ok and color_ok
             line.accepted = score >= cfg.confidence and candidate
             uncertain = uncertain or (candidate and score < cfg.confidence)

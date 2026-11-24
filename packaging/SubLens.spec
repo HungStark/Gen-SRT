@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 root = Path(SPECPATH).parent
 sources = ['subocr/__init__.py', 'subocr/core.py', 'subocr/video.py',
-           'subocr/editing.py', 'subocr/colab.py', 'subocr/ocr_models.py', 'colab/run_job.py']
+           'subocr/editing.py', 'subocr/colab.py', 'subocr/ocr_models.py', 'subocr/verification.py', 'colab/run_job.py']
 datas = [(str(root / name), str(Path(name).parent)) for name in sources]
 datas += [(str(root / 'assets'), 'assets'),
           (str(root / 'colab/SubLens_Colab.ipynb'), 'colab'),

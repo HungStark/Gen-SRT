@@ -39,7 +39,7 @@ class AdaptiveTests(unittest.TestCase):
                                  time_base=.001, average_rate=25, width=32, height=16)
         metadata = SimpleNamespace(streams=SimpleNamespace(video=[stream]))
         sequence = [(time, .04, np.full((16, 32, 3), index, dtype=np.uint8)) for index, time in enumerate(times)]
-        cfg = Settings((0, 0, 32, 16), interval=interval, algorithm=algorithm)
+        cfg = Settings((0, 0, 32, 16), interval=interval, algorithm=algorithm, verify_subtitles=False)
         stats, event = ScanStats(), cancel if cancel is not None else threading.Event()
         engine = FakeEngine(state, uncertain_at, cancel)
         with patch('subocr.video.av.open', return_value=nullcontext(metadata)), patch('subocr.video.frames', return_value=iter(sequence)):

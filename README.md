@@ -70,6 +70,14 @@ Khi **nhập kết quả Colab bằng ZIP hoặc JSON**, app áp dụng cấu h�
 
 Đọc thử sau khi nhập dùng cả vị trí khóa dòng đã lưu; khung hình trống không làm mất các vị trí này. Có thể bỏ tích khóa dòng để chọn lại vị trí bằng một lượt đọc thử mới.
 
+**Kiểm chứng phụ đề nghi vấn** mặc định bật trong Tùy chọn. Kết quả chỉ có số, chỉ có 1–2 ký tự, đoạn dưới 0,18 giây hoặc đoạn ngắn dao động gần giống hàng xóm được tách vào nút **Cần kiểm tra**, chưa đưa vào SRT. App đối chiếu thêm khung quanh kết quả ngắn, đo tương phản/độ đặc nét và so chiều cao với các dòng rõ trong video để ghi lý do kiểm tra. Đây là bộ quy tắc bảo thủ và đối chiếu nhiều khung, chưa phải bộ phân loại đã huấn luyện để phân biệt nền với phụ đề. Số đếm thật và câu ngắn vẫn được giữ để duyệt, không bị xóa.
+
+Trong **Cần kiểm tra**, chọn dòng để xem ảnh vùng đọc và mở đúng thời gian trên video gốc. Có thể sửa chữ/thời gian, **Giữ đã chọn**, **Bỏ đã chọn**, hoặc **Bỏ toàn bộ**; Hoàn tác ở cửa sổ chính phục hồi cả phụ đề lẫn nghi vấn. **Lưu JSON kết quả…** lưu các đoạn đã giữ, nghi vấn, ảnh và cấu hình để mở lại. Lượt quét cục bộ có nghi vấn còn được tự lưu vào `scan_results` trong thư mục dữ liệu SubLens; đường dẫn hiện trong log. Xuất SRT khi còn nghi vấn cần xác nhận vì các đoạn chưa duyệt sẽ không được xuất.
+
+Gói Colab mới dùng cùng cơ chế, lưu nghi vấn/ảnh trong JSON và thêm `can_kiem_tra.csv` vào ZIP tải về nếu có. Cần xuất lại gói để áp dụng kiểm chứng trong lượt quét mới. Với JSON/ZIP cũ, app có thể tách các đoạn ngắn/nghi vấn ngay lúc nhập; chọn dòng sẽ mở video gốc vì file cũ chưa có ảnh/bằng chứng nhiều khung. Có thể tắt kiểm chứng trong Tùy chọn cho lượt quét không muốn tách nghi vấn. Model mạnh hơn hoặc OCR lặp lại cùng kết quả không tự chứng minh vùng ảnh có phụ đề thật.
+
+**Lấy mẫu hình thức phụ đề:** chọn khung có sub rõ và vùng OCR phù hợp, rồi bấm **Tùy chọn → Lấy mẫu hình thức phụ đề**. Nếu chưa đọc thử ở khung hiện tại, app sẽ đọc trước để lấy các dòng được chọn. Có thể đọc thử rồi bỏ tích logo/chữ trong cảnh trước khi lấy mẫu. Mẫu lưu chiều cao chữ gốc, màu nét, độ dày nét tương đối, độ tương phản và tỉ lệ điểm ảnh nét chữ. Tua tới khung rõ khác rồi lấy mẫu thêm để bổ sung. **Xóa mẫu** bỏ các đặc điểm đã lấy. Đây là đo đặc trưng hình ảnh, không huấn luyện model mới và không xác nhận nội dung câu. Bộ kiểm chứng so các đặc điểm với mẫu; khác nhiều đặc điểm thì chuyển sang nghi vấn để duyệt. Mẫu được lưu trong gói Colab và JSON kết quả, khôi phục khi nhập; mở video khác sẽ xóa mẫu hiện tại.
+
 ## Sửa, xóa và gộp kết quả
 
 **Sửa:** chọn một dòng và bấm **Sửa chữ**, hoặc nhấp đúp ô Nội dung. Hỗ trợ chữ nhiều dòng; Enter xuống dòng, **Ctrl+Enter** lưu, Escape hủy. Bấm ra khỏi ô cũng lưu thay đổi. Có thể nhấp đúp ô Bắt đầu/Kết thúc để sửa thời gian bằng số giây (`12.350`) hoặc dạng `00:00:12,350`.

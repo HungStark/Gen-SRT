@@ -12,6 +12,7 @@ import numpy as np
 
 from .core import (CueBuilder, Observation, OcrEngine, Settings, same_caption, same_text,
                    coalesce_equal_cues, prepare_ocr_image, ocr_brightness_mask)
+from .verification import SubtitleVerifier, risk_reason
 
 
 class Cancelled(Exception):
@@ -70,8 +71,9 @@ def equivalent(a: Observation, b: Observation, strict=True) -> bool:
 
 class IntervalReader:
     """Cache readings within one sampling interval; retry uncertain frames only once."""
-    def __init__(self, cfg, engine, cancel, stats):
+    def __init__(self, cfg, engine, cancel, stats, verifier=None):
         self.cfg, self.engine, self.cancel, self.stats = cfg, engine, cancel, stats
+        self.verifier = verifier
 
     def check_cancel(self):
         if self.cancel.is_set():
@@ -107,6 +109,8 @@ class IntervalReader:
             if retry.text and not retry.uncertain:
                 observation = retry
         sample.observation = observation
+        if self.verifier is not None:
+            self.verifier.observe(sample.time, sample.image, observation)
         if observation.uncertain:
             self.stats.uncertain_samples += 1
         return observation
@@ -121,7 +125,8 @@ class IntervalReader:
             a, b = self.read(samples[left]), self.read(samples[right])
             if right - left <= 1 or times[right] - times[left] <= self.cfg.boundary_precision + 1e-9:
                 return
-            if equivalent(a, b):
+            needs_check = self.cfg.verify_subtitles and (risk_reason(a.text) or risk_reason(b.text))
+            if equivalent(a, b) and not needs_check:
                 return
             center = (times[left] + times[right]) / 2
             middle = min(right - 1, max(left + 1, bisect_left(times, center, left + 1, right)))
@@ -135,7 +140,7 @@ class IntervalReader:
 
 
 def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
-            progress=lambda *args: None, stats: ScanStats | None = None):
+            progress=lambda *args: None, stats: ScanStats | None = None, review_candidates=None):
     stats = stats if stats is not None else ScanStats()
     started = perf_counter()
     if not math.isfinite(cfg.interval) or cfg.interval < 0:
@@ -158,7 +163,9 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
     adaptive = cfg.algorithm == 'adaptive' and cfg.interval > 0
     builder = CueBuilder(cfg.min_duration, strict=adaptive)
     # Only ROI images for the current interval stay in memory.
-    reader = IntervalReader(replace(cfg, roi=(0, 0, w, h)), engine, cancel, stats)
+    verifier = SubtitleVerifier(cfg)
+    reviews = review_candidates if review_candidates is not None else []
+    reader = IntervalReader(replace(cfg, roi=(0, 0, w, h)), engine, cancel, stats, verifier)
     previous = None
     pending = []
     last_time, last_duration = 0., nominal
@@ -170,7 +177,8 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
         if previous is not None:
             old = reader.read(previous)
             if adaptive:
-                if not equivalent(old, observation):
+                needs_check = cfg.verify_subtitles and (risk_reason(old.text) or risk_reason(observation.text))
+                if not equivalent(old, observation) or needs_check:
                     for point in reader.refine([previous, *pending, sample]):
                         if point is not sample:
                             builder.feed(point.time, reader.read(point))
@@ -201,6 +209,6 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
         result = coalesce_equal_cues(raw)
         stats.stabilized_reads = builder.stabilized_reads
         stats.merged_duplicates = len(raw) - len(result)
-        return result
+        return verifier.partition(result, reviews)
     finally:
         stats.elapsed = perf_counter() - started

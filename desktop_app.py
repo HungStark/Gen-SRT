@@ -72,6 +72,11 @@ def self_test(report_path):
         if engine.read(noisy, brightness_cfg).text != english:
             raise AssertionError('Bundled brightness filter failed')
         report['brightness_filter'] = 200
+        from dataclasses import replace
+        from subocr.verification import capture_style
+        style = capture_style(noisy, engine.read(noisy, brightness_cfg).lines, brightness_cfg)
+        brightness_cfg = replace(brightness_cfg, subtitle_style=style)
+        report['subtitle_style_sample'] = style
         from subocr.ocr_models import MODEL_SIZES, model_paths
         for size in MODEL_SIZES:
             model_paths(size)
@@ -136,6 +141,32 @@ def self_test(report_path):
         if asdict(window.settings()) != asdict(cfg):
             raise AssertionError('Bundled import settings restore failed')
         report['imported_settings_restored'] = True
+        from subocr.verification import SubtitleVerifier
+        from subocr.core import Observation, Line
+        from subocr.colab import load_review_candidates
+        verifier = SubtitleVerifier(cfg)
+        verifier.observe(0, frame[:95], Observation('7', .99, [Line('7', .99, (20, 20, 50, 60), accepted=True)]))
+        suspects = []
+        verified = verifier.partition([Cue(0, .125, '7', .99)], suspects)
+        if verified or len(suspects) != 1:
+            raise AssertionError('Bundled subtitle verifier failed')
+        write_result(result_path, job, cues, stats, 'cpu', suspects)
+        if len(load_review_candidates(result_path)) != 1:
+            raise AssertionError('Bundled review JSON failed')
+        window.review_candidates = suspects
+        window.fill_table()
+        from subocr.verification_ui import VerificationDialog
+        review_dialog = VerificationDialog(window)
+        review_dialog.show()
+        application.processEvents()
+        review_dialog.grab().save(str(report_path.with_name('verification.png')))
+        review_dialog.reject()
+        window.discard_review_candidates([0])
+        window.undo()
+        if len(window.review_candidates) != 1:
+            raise AssertionError('Bundled review undo failed')
+        window.review_candidates = []
+        report['verification_review_queue'] = True
         from subocr.resizing import resize_videos
         resized_folder, resized = resize_videos([video], report_path.parent, 640, 360)
         if len(resized) != 1 or (resized[0]['output']['width'], resized[0]['output']['height']) != (640, 360):
