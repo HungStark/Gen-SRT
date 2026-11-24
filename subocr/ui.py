@@ -550,7 +550,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(colors)
         self.verify_subtitles_check = QCheckBox('Kiểm chứng phụ đề nghi vấn')
         self.verify_subtitles_check.setChecked(True)
-        self.verify_subtitles_check.setToolTip('Câu toàn số cần duyệt. Câu 2 ký tự chữ trên 80% và 1 ký tự chữ trên 90% được giữ tự động; các trường hợp khác tiếp tục kiểm chứng.')
+        self.verify_subtitles_check.setToolTip('Câu toàn số hoặc chỉ có ký tự 一 cần duyệt, kể cả điểm cao. Các câu chữ khác: 2 ký tự trên 80% và 1 ký tự trên 90% được giữ tự động; các trường hợp còn lại tiếp tục kiểm chứng.')
         layout.addWidget(self.verify_subtitles_check)
         sample_row = QHBoxLayout()
         self.capture_style_button = QPushButton('Lấy mẫu hình thức phụ đề')

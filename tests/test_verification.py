@@ -17,6 +17,25 @@ from subocr.video import extract, ScanStats
 
 
 class VerificationTests(unittest.TestCase):
+    def test_han_one_only_always_requires_review_without_affecting_real_sentences(self):
+        suspects = ['一', ' 一 ', '一！', '一 一', '一一一']
+        cues = [Cue(i, i+.5, text, 1.) for i, text in enumerate(suspects)]
+        cues.append(Cue(6, 7, '一个人', .99))
+        for text in suspects:
+            self.assertFalse(approved_short_letters(text, 1.))
+            self.assertIn('一', risk_reason(text, 1.))
+            self.assertFalse(is_number_only(text))
+        reviews = []
+        accepted = SubtitleVerifier(Settings((0, 0, 320, 80))).partition(cues, reviews)
+        self.assertEqual([cue.text for cue in accepted], ['一个人'])
+        self.assertEqual([item.cue.text for item in reviews], suspects)
+        imported_reviews = []
+        self.assertEqual(partition_imported(cues, imported_reviews), accepted)
+        self.assertEqual([item.cue.text for item in imported_reviews], suspects)
+        released, remaining = release_approved_short_letters(accepted, imported_reviews)
+        self.assertEqual(released, accepted)
+        self.assertEqual(len(remaining), len(suspects))
+
     def test_capture_style_from_selected_real_text_and_compare_different_form(self):
         image = np.full((80, 320, 3), 20, dtype=np.uint8)
         cv2.putText(image, 'HELLO', (20, 55), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2)

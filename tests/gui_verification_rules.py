@@ -33,12 +33,13 @@ with tempfile.TemporaryDirectory(dir=root) as temporary:
     reviews = [ReviewCandidate(Cue(.1, .14, '好', .90001, review=True), 'Old short rule'),
                ReviewCandidate(Cue(.2, .24, '你好', .80001, review=True), 'Old short rule'),
                ReviewCandidate(Cue(.3, .34, '酒', .90, review=True), 'Boundary'),
-               ReviewCandidate(Cue(.4, .44, '7', .99, review=True), 'Number')]
+               ReviewCandidate(Cue(.4, .44, '7', .99, review=True), 'Number'),
+               ReviewCandidate(Cue(.5, .54, '一', .99, review=True), 'Horizontal stroke')]
     write_result(path, job, [], ScanStats(), 'cuda', reviews)
     with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(path), '')):
         window.import_colab()
     assert [cue.text for cue in window.cues] == ['好', '你好']
-    assert [item.cue.text for item in window.review_candidates] == ['酒', '7']
+    assert [item.cue.text for item in window.review_candidates] == ['酒', '7', '一']
 
     window.cues = []
     window.review_candidates = [ReviewCandidate(Cue(i*.04, i*.04+.02, str(i), .99), 'Number') for i in range(90)]
@@ -75,7 +76,7 @@ with tempfile.TemporaryDirectory(dir=root) as temporary:
     window.review_candidates = [ReviewCandidate(Cue(i*.2, i*.2+.1, text, score), 'Test')
                                 for i, (text, score) in enumerate([
                                     ('7', .899999), ('13', .90), ('9', .99), ('1 9', .4),
-                                    ('酒', .7), ('你好', .6), ('A1', .1)])]
+                                    ('酒', .7), ('你好', .6), ('A1', .1), ('一', .7)])]
     window.fill_table()
     dialog = VerificationDialog(window)
     dialog.show()
@@ -89,7 +90,7 @@ with tempfile.TemporaryDirectory(dir=root) as temporary:
     with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
         dialog.drop_low_confidence_numbers()
     application.processEvents()
-    assert [item.cue.text for item in window.review_candidates] == ['13', '9', '酒', '你好', 'A1']
+    assert [item.cue.text for item in window.review_candidates] == ['13', '9', '酒', '你好', 'A1', '一']
     assert dialog.table.currentRow() == 2 and dialog.table.item(2, 2).text() == '酒'
     assert not dialog.drop_numbers_button.isEnabled()
     dialog.grab().save(str(root/'review_rules.png'))

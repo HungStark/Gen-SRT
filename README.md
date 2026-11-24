@@ -80,6 +80,8 @@ Gói Colab mới dùng cùng cơ chế, lưu nghi vấn/ảnh trong JSON và th�
 
 **Lấy mẫu hình thức phụ đề:** chọn khung có sub rõ và vùng OCR phù hợp, rồi bấm **Tùy chọn → Lấy mẫu hình thức phụ đề**. Nếu chưa đọc thử ở khung hiện tại, app sẽ đọc trước để lấy các dòng được chọn. Có thể đọc thử rồi bỏ tích logo/chữ trong cảnh trước khi lấy mẫu. Mẫu lưu chiều cao chữ gốc, màu nét, độ dày nét tương đối, độ tương phản và tỉ lệ điểm ảnh nét chữ. Tua tới khung rõ khác rồi lấy mẫu thêm để bổ sung. **Xóa mẫu** bỏ các đặc điểm đã lấy. Đây là đo đặc trưng hình ảnh, không huấn luyện model mới và không xác nhận nội dung câu. Bộ kiểm chứng so các đặc điểm với mẫu; khác nhiều đặc điểm thì chuyển sang nghi vấn để duyệt. Mẫu được lưu trong gói Colab và JSON kết quả, khôi phục khi nhập; mở video khác sẽ xóa mẫu hiện tại.
 
+Ngoại lệ chữ ngắn: câu chỉ chứa **一** (kể cả lặp lại, khoảng trắng hay dấu câu) luôn vào **Cần kiểm tra**, dù điểm OCR trên 90%. Câu chứa thêm chữ khác như 一个人 áp dụng quy tắc thông thường. Nút **Bỏ tất cả câu số <90%** vẫn chỉ bỏ chữ số, không bỏ 一.
+
 ## Sửa, xóa và gộp kết quả
 
 **Sửa:** chọn một dòng và bấm **Sửa chữ**, hoặc nhấp đúp ô Nội dung. Hỗ trợ chữ nhiều dòng; Enter xuống dòng, **Ctrl+Enter** lưu, Escape hủy. Bấm ra khỏi ô cũng lưu thay đổi. Có thể nhấp đúp ô Bắt đầu/Kết thúc để sửa thời gian bằng số giây (`12.350`) hoặc dạng `00:00:12,350`.

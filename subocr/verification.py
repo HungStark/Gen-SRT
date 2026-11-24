@@ -25,9 +25,14 @@ def is_number_only(text):
     return bool(value) and value.isdecimal()
 
 
+def is_han_one_only(text):
+    value = normalized(text)
+    return bool(value) and set(value) == {'一'}
+
+
 def approved_short_letters(text, confidence):
     value = normalized(text)
-    return bool(value) and value.isalpha() and (
+    return bool(value) and value.isalpha() and not is_han_one_only(text) and (
         (len(value) == 2 and confidence > .80) or (len(value) == 1 and confidence > .90))
 
 
@@ -35,6 +40,8 @@ def risk_reason(text, confidence=None):
     value = normalized(text)
     if is_number_only(text):
         return 'Chỉ có chữ số; có thể là đường nét trong cảnh bị đọc nhầm.'
+    if is_han_one_only(text):
+        return 'Chỉ có ký tự 一; có thể là đường nét ngang trong cảnh bị đọc nhầm.'
     if confidence is not None and approved_short_letters(text, confidence):
         return ''
     if value and len(value) <= 2:

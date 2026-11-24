@@ -143,13 +143,15 @@ def self_test(report_path):
         report['imported_settings_restored'] = True
         from subocr.verification import SubtitleVerifier, cue_risk, is_number_only
         boundaries = [('你好', .80, True), ('你好', .80001, False),
-                      ('好', .90, True), ('好', .90001, False), ('7', .99, True)]
+                      ('好', .90, True), ('好', .90001, False), ('7', .99, True),
+                      ('一', 1., True), ('一一', .99, True), ('一！', .99, True)]
         for text, score, needs_review in boundaries:
             if bool(cue_risk(Cue(0, .04, text, score))) != needs_review:
                 raise AssertionError('Bundled review confidence thresholds failed')
         if not is_number_only('1 9') or is_number_only('A1'):
             raise AssertionError('Bundled numeric review filter failed')
         report['verification_confidence_rules'] = True
+        report['verification_han_one_rule'] = True
         from subocr.core import Observation, Line
         from subocr.colab import load_review_candidates
         verifier = SubtitleVerifier(cfg)
