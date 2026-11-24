@@ -125,7 +125,7 @@ class IntervalReader:
             a, b = self.read(samples[left]), self.read(samples[right])
             if right - left <= 1 or times[right] - times[left] <= self.cfg.boundary_precision + 1e-9:
                 return
-            needs_check = self.cfg.verify_subtitles and (risk_reason(a.text) or risk_reason(b.text))
+            needs_check = self.cfg.verify_subtitles and (risk_reason(a.text, a.score) or risk_reason(b.text, b.score))
             if equivalent(a, b) and not needs_check:
                 return
             center = (times[left] + times[right]) / 2
@@ -177,7 +177,7 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
         if previous is not None:
             old = reader.read(previous)
             if adaptive:
-                needs_check = cfg.verify_subtitles and (risk_reason(old.text) or risk_reason(observation.text))
+                needs_check = cfg.verify_subtitles and (risk_reason(old.text, old.score) or risk_reason(observation.text, observation.score))
                 if not equivalent(old, observation) or needs_check:
                     for point in reader.refine([previous, *pending, sample]):
                         if point is not sample:

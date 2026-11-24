@@ -1,7 +1,8 @@
 """Conservative image/temporal checks; uncertain text is retained for human review.
 
-This is an explicit verification policy, not a trained subtitle classifier. A high
-OCR score or repeated background shape alone must never auto-approve short text.
+This is an explicit verification policy, not a trained subtitle classifier.
+Short letters use configured confidence rules; numeric text requires review
+regardless of its OCR score or repeated appearance.
 """
 from __future__ import annotations
 
@@ -16,21 +17,35 @@ import numpy as np
 
 from .core import Cue, Observation, normalized
 from difflib import SequenceMatcher
+from bisect import bisect_left
 
 
-def risk_reason(text):
+def is_number_only(text):
     value = normalized(text)
-    if value and all(c.isdecimal() for c in value):
+    return bool(value) and value.isdecimal()
+
+
+def approved_short_letters(text, confidence):
+    value = normalized(text)
+    return bool(value) and value.isalpha() and (
+        (len(value) == 2 and confidence > .80) or (len(value) == 1 and confidence > .90))
+
+
+def risk_reason(text, confidence=None):
+    value = normalized(text)
+    if is_number_only(text):
         return 'Chỉ có chữ số; có thể là đường nét trong cảnh bị đọc nhầm.'
+    if confidence is not None and approved_short_letters(text, confidence):
+        return ''
     if value and len(value) <= 2:
         return 'Chỉ có 1–2 ký tự; cần xác nhận đó là phụ đề thật.'
     return ''
 
 
 def cue_risk(cue, neighbors=()):
-    if cue.edited:
+    if cue.edited or approved_short_letters(cue.text, cue.confidence):
         return ''
-    reason = risk_reason(cue.text)
+    reason = risk_reason(cue.text, cue.confidence)
     if reason:
         return reason
     duration = cue.end-cue.start
@@ -158,7 +173,7 @@ class SubtitleVerifier:
     def observe(self, time, image, observation):
         if not self.cfg.verify_subtitles or not observation.text:
             return
-        risk = risk_reason(observation.text)
+        risk = risk_reason(observation.text, observation.score)
         if not risk:
             if len(normalized(observation.text)) >= 4 and observation.score >= .90 and len(self.normal_heights) < 256:
                 values, _ = image_checks(image, observation)
@@ -181,6 +196,9 @@ class SubtitleVerifier:
         accepted = []
         reference = median(self.normal_heights) if self.normal_heights else None
         for index, cue in enumerate(cues):
+            if not self.cfg.verify_subtitles or approved_short_letters(cue.text, cue.confidence):
+                accepted.append(cue)
+                continue
             neighbors = cues[max(0, index-1):index] + cues[index+1:index+2]
             reason = cue_risk(cue, neighbors)
             records = [r for r in self.records if cue.start-.001 <= r[0] < cue.end+.001
@@ -225,6 +243,28 @@ def partition_imported(cues, reviews):
         else:
             result.append(cue)
     return result
+
+
+def release_approved_short_letters(cues, reviews):
+    """Apply the current short-letter rule to review queues saved by older builds."""
+    accepted = sorted(cues, key=lambda cue: cue.start)
+    starts = [cue.start for cue in accepted]
+    remaining = []
+    for review in reviews:
+        cue = review.cue
+        if not approved_short_letters(cue.text, cue.confidence):
+            remaining.append(review)
+            continue
+        index = bisect_left(starts, cue.start)
+        if index < len(accepted) and accepted[index].start == cue.start and accepted[index].end == cue.end and accepted[index].text == cue.text:
+            continue
+        if ((index and accepted[index-1].end > cue.start+1e-9)
+                or (index < len(accepted) and cue.end > accepted[index].start+1e-9)):
+            remaining.append(replace(review, reason='Chữ đã đủ điểm theo quy tắc mới, nhưng thời gian chồng lên đoạn khác; cần chỉnh thời gian.'))
+            continue
+        accepted.insert(index, replace(cue, review=False))
+        starts.insert(index, cue.start)
+    return accepted, remaining
 
 
 def reviews_to_data(reviews):

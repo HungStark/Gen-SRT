@@ -141,7 +141,15 @@ def self_test(report_path):
         if asdict(window.settings()) != asdict(cfg):
             raise AssertionError('Bundled import settings restore failed')
         report['imported_settings_restored'] = True
-        from subocr.verification import SubtitleVerifier
+        from subocr.verification import SubtitleVerifier, cue_risk, is_number_only
+        boundaries = [('你好', .80, True), ('你好', .80001, False),
+                      ('好', .90, True), ('好', .90001, False), ('7', .99, True)]
+        for text, score, needs_review in boundaries:
+            if bool(cue_risk(Cue(0, .04, text, score))) != needs_review:
+                raise AssertionError('Bundled review confidence thresholds failed')
+        if not is_number_only('1 9') or is_number_only('A1'):
+            raise AssertionError('Bundled numeric review filter failed')
+        report['verification_confidence_rules'] = True
         from subocr.core import Observation, Line
         from subocr.colab import load_review_candidates
         verifier = SubtitleVerifier(cfg)
@@ -167,6 +175,17 @@ def self_test(report_path):
             raise AssertionError('Bundled review undo failed')
         window.review_candidates = []
         report['verification_review_queue'] = True
+        from subocr.verification import ReviewCandidate
+        window.review_candidates = [ReviewCandidate(Cue(0, .1, '酒', .79), 'Test')]
+        review_dialog = VerificationDialog(window)
+        if review_dialog.drop_numbers_button.isEnabled():
+            raise AssertionError('Bundled selective numeric button should start disabled')
+        review_dialog.table.item(0, 2).setText('7')
+        if not review_dialog.drop_numbers_button.isEnabled():
+            raise AssertionError('Bundled selective numeric button did not update after editing')
+        review_dialog.reject()
+        window.review_candidates = []
+        report['verification_numeric_action'] = True
         from subocr.resizing import resize_videos
         resized_folder, resized = resize_videos([video], report_path.parent, 640, 360)
         if len(resized) != 1 or (resized[0]['output']['width'], resized[0]['output']['height']) != (640, 360):

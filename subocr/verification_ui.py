@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QTable
                               QDialogButtonBox, QMessageBox)
 from .core import timestamp
 from .editing import parse_time, cue_errors
+from .verification import is_number_only
 
 
 class VerificationDialog(QDialog):
@@ -40,9 +41,12 @@ class VerificationDialog(QDialog):
         layout.addWidget(self.image)
         actions = QHBoxLayout()
         for text, callback in [('Giữ đã chọn', self.keep_selected), ('Bỏ đã chọn', self.drop_selected),
-                               ('Bỏ toàn bộ', self.drop_all), ('Lưu JSON kết quả…', owner.save_review_result)]:
+                               ('Bỏ tất cả câu số <90%', self.drop_low_confidence_numbers), ('Lưu JSON kết quả…', owner.save_review_result)]:
             button = QPushButton(text)
             button.clicked.connect(callback)
+            if callback == self.drop_low_confidence_numbers:
+                self.drop_numbers_button = button
+                button.setToolTip('Chỉ bỏ câu toàn chữ số có điểm OCR gốc dưới 90%. Giữ câu chữ và câu số từ 90% trở lên.')
             actions.addWidget(button)
         layout.addLayout(actions)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
@@ -51,7 +55,11 @@ class VerificationDialog(QDialog):
         layout.addWidget(buttons)
         self.reload()
 
-    def reload(self):
+    def reload(self, anchor=None, scroll_position=None):
+        if anchor is None:
+            anchor = max(0, self.table.currentRow())
+        if scroll_position is None:
+            scroll_position = self.table.verticalScrollBar().value()
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.owner.review_candidates))
         for row, value in enumerate(self.owner.review_candidates):
@@ -62,12 +70,19 @@ class VerificationDialog(QDialog):
                     item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 item.setToolTip(value.reason + f'\nĐiểm OCR: {cue.confidence:.1%}. Khung đối chiếu: {value.sample_count}.')
                 self.table.setItem(row, col, item)
-        self.table.blockSignals(False)
         self.table.resizeRowsToContents()
+        self.table.clearSelection()
+        self.drop_numbers_button.setEnabled(any(is_number_only(item.cue.text) and item.cue.confidence < .90
+                                               for item in self.owner.review_candidates))
         if self.table.rowCount():
-            self.table.selectRow(0)
+            anchor = min(anchor, self.table.rowCount()-1)
+            self.table.setCurrentCell(anchor, 2)
+            self.table.selectRow(anchor)
+            self.table.verticalScrollBar().setValue(scroll_position)
+            self.table.blockSignals(False)
             QTimer.singleShot(0, self.show_evidence)
         else:
+            self.table.blockSignals(False)
             self.accept()
 
     def rows(self):
@@ -121,18 +136,35 @@ class VerificationDialog(QDialog):
         self.owner.store_undo()
         self.owner.review_candidates[row].cue = value
         self.owner.update_actions()
+        self.drop_numbers_button.setEnabled(any(is_number_only(candidate.cue.text) and candidate.cue.confidence < .90
+                                               for candidate in self.owner.review_candidates))
 
     def keep_selected(self):
-        if self.owner.accept_review_candidates(self.rows()):
-            self.reload()
+        rows = self.rows()
+        anchor, scroll = self.position_after_removal(rows)
+        if self.owner.accept_review_candidates(rows):
+            self.reload(anchor, scroll)
 
     def drop_selected(self):
-        self.owner.discard_review_candidates(self.rows())
-        self.reload()
+        rows = self.rows()
+        if rows:
+            anchor, scroll = self.position_after_removal(rows)
+            self.owner.discard_review_candidates(rows)
+            self.reload(anchor, scroll)
 
-    def drop_all(self):
-        if QMessageBox.question(self, 'Bỏ toàn bộ nghi vấn?',
-                               'Các đoạn này sẽ bị loại khỏi lượt kết quả hiện tại. Có thể Hoàn tác ở cửa sổ chính.',
+    def position_after_removal(self, rows):
+        current = max(0, self.table.currentRow())
+        return max(0, current-sum(row < current for row in rows)), self.table.verticalScrollBar().value()
+
+    def drop_low_confidence_numbers(self):
+        rows = [row for row, item in enumerate(self.owner.review_candidates)
+                if is_number_only(item.cue.text) and item.cue.confidence < .90]
+        if not rows:
+            return
+        if QMessageBox.question(self, 'Bỏ câu toàn số dưới 90%?',
+                               f'Bỏ {len(rows)} câu chỉ toàn chữ số có điểm OCR dưới 90%. '
+                               'Các câu chữ và câu số từ 90% trở lên được giữ nguyên. Có thể Hoàn tác ở cửa sổ chính.',
                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
-            self.owner.discard_review_candidates(list(range(len(self.owner.review_candidates))))
-            self.reload()
+            anchor, scroll = self.position_after_removal(rows)
+            self.owner.discard_review_candidates(rows)
+            self.reload(anchor, scroll)

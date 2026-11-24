@@ -24,7 +24,7 @@ from .editing import parse_time, cue_errors, consecutive_rows, merge_cues
 from .review import EnglishSpellChecker, ACCEPTED_WORDS_PATH, accepted_words, review_rows, confidence_label
 from .video import extract, Cancelled, ScanStats
 from .colab import (export_bundle, load_result, load_review_candidates, write_result, video_metadata, SCHEMA)
-from .verification import risk_reason, partition_imported, capture_style
+from .verification import risk_reason, partition_imported, capture_style, release_approved_short_letters
 
 
 class VideoCanvas(QWidget):
@@ -550,7 +550,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(colors)
         self.verify_subtitles_check = QCheckBox('Kiểm chứng phụ đề nghi vấn')
         self.verify_subtitles_check.setChecked(True)
-        self.verify_subtitles_check.setToolTip('Đối chiếu thêm khung hình và tách kết quả chỉ có số hoặc 1–2 ký tự để duyệt trước khi xuất SRT.')
+        self.verify_subtitles_check.setToolTip('Câu toàn số cần duyệt. Câu 2 ký tự chữ trên 80% và 1 ký tự chữ trên 90% được giữ tự động; các trường hợp khác tiếp tục kiểm chứng.')
         layout.addWidget(self.verify_subtitles_check)
         sample_row = QHBoxLayout()
         self.capture_style_button = QPushButton('Lấy mẫu hình thức phụ đề')
@@ -949,6 +949,7 @@ class MainWindow(QMainWindow):
             reviews = load_review_candidates(path)
             if cfg.verify_subtitles:
                 cues = partition_imported(cues, reviews)
+            cues, reviews = release_approved_short_letters(cues, reviews)
         except (OSError, ValueError) as error:
             QMessageBox.warning(self, 'Không nhập được kết quả Colab', str(error))
             return
@@ -1031,7 +1032,7 @@ class MainWindow(QMainWindow):
                     if line.accepted:
                         item = QListWidgetItem(f'Giữ dòng: {line.text}')
                         item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                        suspect = cfg.verify_subtitles and bool(risk_reason(line.text))
+                        suspect = cfg.verify_subtitles and bool(risk_reason(line.text, line.score))
                         item.setCheckState(Qt.Unchecked if suspect else Qt.Checked)
                         item.setData(Qt.UserRole, index)
                         self.line_picker.addItem(item)
@@ -1042,8 +1043,8 @@ class MainWindow(QMainWindow):
                                   or 'Không thấy chữ. Hãy thử khung hình khác hoặc khoanh lại vùng sub.')
             if not result.text and result.lines:
                 self.log.appendPlainText('Kiểm tra ngôn ngữ, ngưỡng OCR hoặc màu mẫu trong Tùy chọn.')
-            if cfg.verify_subtitles and any(risk_reason(line.text) for line in result.lines):
-                self.log.appendPlainText('Dòng chỉ có số hoặc 1–2 ký tự cần xác nhận. Không dùng khung không có phụ đề thật để lấy mẫu khóa dòng.')
+            if cfg.verify_subtitles and any(risk_reason(line.text, line.score) for line in result.lines):
+                self.log.appendPlainText('Dòng toàn số hoặc chữ ngắn chưa đủ điểm cần xác nhận. Không dùng khung không có phụ đề thật để lấy mẫu khóa dòng.')
             self.statusBar().showMessage('Đọc thử xong. Bỏ tích chữ trong cảnh nếu có, rồi bấm Đọc cả video.')
             if self._capture_style_pending:
                 self._capture_style_pending = False

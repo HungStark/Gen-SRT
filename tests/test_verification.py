@@ -12,6 +12,7 @@ import numpy as np
 from subocr.core import Cue, Line, Observation, Settings
 from subocr.verification import (ReviewCandidate, SubtitleVerifier, risk_reason,
                                  reviews_to_data, validate_reviews, partition_imported, capture_style, validate_style)
+from subocr.verification import approved_short_letters, is_number_only, release_approved_short_letters
 from subocr.video import extract, ScanStats
 
 
@@ -49,7 +50,7 @@ class VerificationTests(unittest.TestCase):
             self.assertTrue(risk_reason(text), text)
         self.assertFalse(risk_reason('需要医疗帮助'))
         self.assertFalse(risk_reason('Hello subtitle world.'))
-        cues = [Cue(0, .12, '好', .99), Cue(.2, .7, '7', .99), Cue(1, 2, '需要医疗帮助', .99)]
+        cues = [Cue(0, .12, '好', .90), Cue(.2, .7, '7', .99), Cue(1, 2, '需要医疗帮助', .99)]
         verifier = SubtitleVerifier(Settings((0, 0, 200, 60)))
         reviews = []
         accepted = verifier.partition(cues, reviews)
@@ -61,6 +62,49 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(partition_imported([confirmed], []), [confirmed])
         off = SubtitleVerifier(Settings((0, 0, 200, 60), verify_subtitles=False))
         self.assertEqual(off.partition(cues, []), cues)
+
+    def test_short_letter_confidence_boundaries_and_numbers_take_priority(self):
+        for text, score, approved in [('你好', .8, False), ('你好', .8000001, True),
+                                      ('好', .9, False), ('好', .9000001, True),
+                                      ('AB', .81, True), ('好！', .91, True),
+                                      ('A1', .99, False), ('7', 1., False), ('1 9', .99, False)]:
+            with self.subTest(text=text, score=score):
+                self.assertEqual(approved_short_letters(text, score), approved)
+                self.assertEqual(bool(risk_reason(text, score)), not approved)
+        self.assertTrue(is_number_only('1 9'))
+        self.assertFalse(is_number_only('A1'))
+        self.assertFalse(is_number_only(''))
+
+    def test_confident_short_letters_bypass_duration_and_style_review(self):
+        profile = dict(height_px=15., contrast=220., fill=.2, stroke=.02,
+                       red=255., green=255., blue=255., samples=1)
+        cfg = Settings((0, 0, 320, 80), subtitle_style=profile)
+        verifier = SubtitleVerifier(cfg)
+        image = np.full((80, 320, 3), 100, dtype=np.uint8)
+        cues = [Cue(0, .04, '好', .91), Cue(.1, .14, '你好', .81), Cue(.2, .4, '7', .99)]
+        for cue in cues:
+            verifier.observe(cue.start, image, Observation(cue.text, cue.confidence,
+                            [Line(cue.text, cue.confidence, (0, 0, 300, 75), accepted=True)]))
+        reviews = []
+        accepted = verifier.partition(cues, reviews)
+        self.assertEqual([cue.text for cue in accepted], ['好', '你好'])
+        self.assertEqual([item.cue.text for item in reviews], ['7'])
+        imported_reviews = []
+        self.assertEqual(partition_imported(cues, imported_reviews), accepted)
+
+    def test_old_review_queue_releases_eligible_letters_without_changing_confidence(self):
+        reviews = [ReviewCandidate(Cue(1, 1.1, '好', .91, review=True), 'Old short rule'),
+                   ReviewCandidate(Cue(2, 2.1, '你好', .81, review=True), 'Old short rule'),
+                   ReviewCandidate(Cue(3, 3.1, '7', .99, review=True), 'Number')]
+        cues, remaining = release_approved_short_letters([Cue(0, .8, '需要医疗帮助', .99)], reviews)
+        self.assertEqual([cue.text for cue in cues], ['需要医疗帮助', '好', '你好'])
+        self.assertEqual([cue.confidence for cue in cues], [.99, .91, .81])
+        self.assertFalse(cues[-1].edited)
+        self.assertFalse(cues[-1].review)
+        self.assertEqual([item.cue.text for item in remaining], ['7'])
+        _, overlapping = release_approved_short_letters([Cue(0, 2, '需要医疗帮助')], reviews[:1])
+        self.assertEqual(len(overlapping), 1)
+        self.assertIn('chồng', overlapping[0].reason)
 
     def test_same_high_confidence_background_digit_gets_extra_frames_but_is_not_auto_approved(self):
         cfg = Settings((0, 0, 200, 60))
