@@ -103,5 +103,10 @@ with tempfile.TemporaryDirectory(dir=root) as temporary:
     window.undo()
     window.undo()
     assert [item.cue.text for item in window.review_candidates] == original
+late_dialog = VerificationDialog(window)
+late_dialog.reject()
+window.review_candidates = []
+late_dialog.show_evidence()
+application.processEvents()
 window.close()
 print('Verification rules GUI passed: legacy import, strict thresholds, selective bulk delete, undo and cursor/scroll retention.')

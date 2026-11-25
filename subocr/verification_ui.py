@@ -89,8 +89,10 @@ class VerificationDialog(QDialog):
         return sorted(index.row() for index in self.table.selectionModel().selectedRows())
 
     def show_evidence(self):
+        if not self.isVisible():
+            return
         rows = self.rows()
-        if not rows:
+        if not rows or rows[0] >= len(self.owner.review_candidates):
             return
         value = self.owner.review_candidates[rows[0]]
         self.owner.slider.setValue(round(value.cue.start*1000))

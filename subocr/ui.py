@@ -313,6 +313,8 @@ class MainWindow(QMainWindow):
                                 'QMenu::item:selected { background: #167968; color: white; }')
         self.resize_video_action = tools_menu.addAction('Đưa video về cùng kích thước…')
         self.resize_video_action.triggered.connect(self.open_resize_dialog)
+        self.join_video_action = tools_menu.addAction('Ghép video theo thứ tự · tối đa 20 phút…')
+        self.join_video_action.triggered.connect(self.open_join_dialog)
         self.capture = self.video_path = self.engine = self.worker = None
         self.duration = self.current_time = 0.
         self.preview_bands, self.preview_lines, self.cues, self.undo_stack = [], [], [], []
@@ -500,7 +502,7 @@ class MainWindow(QMainWindow):
         self.undo_shortcut.activated.connect(self.undo)
         self.job_controls = [self.open_button, self.options_button, self.canvas, self.slider,
                              self.language, self.preview_button, self.run_button, self.colab_button,
-                             self.resize_video_action, self.options_body]
+                             self.resize_video_action, self.join_video_action, self.options_body]
         self.statusBar().showMessage('Quét 0,5 giây · chia đôi mốc đổi câu đến khoảng 0,1 giây')
         self.update_actions()
 
@@ -508,6 +510,13 @@ class MainWindow(QMainWindow):
         if self.worker is None:
             from .resize_ui import ResizeVideoDialog
             dialog = ResizeVideoDialog(self)
+            dialog.exec()
+            dialog.deleteLater()
+
+    def open_join_dialog(self):
+        if self.worker is None:
+            from .join_ui import JoinVideoDialog
+            dialog = JoinVideoDialog(self)
             dialog.exec()
             dialog.deleteLater()
 

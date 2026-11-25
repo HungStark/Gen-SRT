@@ -31,6 +31,9 @@ class ResizeWorker(QThread):
 
 
 class ResizeVideoDialog(QDialog):
+    worker_type = ResizeWorker
+    operation_name = 'chuyển kích thước'
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Đưa video về cùng kích thước')
@@ -42,6 +45,7 @@ class ResizeVideoDialog(QDialog):
                       'sau đó cắt phần dư ở giữa. Không thêm viền, không kéo méo. '
                       'Nội dung ở rìa, kể cả chữ phụ đề, có thể bị cắt.')
         hint.setWordWrap(True)
+        self.hint = hint
         layout.addWidget(hint)
         size_row = QHBoxLayout()
         self.preset = QComboBox()
@@ -154,7 +158,7 @@ class ResizeVideoDialog(QDialog):
         if self.worker:
             return
         if not self.paths or not self.destination.text().strip():
-            QMessageBox.information(self, 'Chọn video và thư mục', 'Chọn các video và thư mục lưu trước khi chuyển.')
+            QMessageBox.information(self, 'Chọn video và thư mục', f'Chọn các video và thư mục lưu trước khi {self.operation_name}.')
             return
         try:
             validate_size(self.width_input.value(), self.height_input.value())
@@ -164,8 +168,8 @@ class ResizeVideoDialog(QDialog):
         self.set_busy(True)
         self.open_button.setEnabled(False)
         self.progress_bar.setValue(0)
-        self.worker = ResizeWorker(list(self.paths), self.destination.text().strip(),
-                                   self.width_input.value(), self.height_input.value())
+        self.worker = self.worker_type(list(self.paths), self.destination.text().strip(),
+                                       self.width_input.value(), self.height_input.value())
         self.worker.progress.connect(self.show_progress)
         self.worker.done.connect(self.finished_resize)
         self.worker.failed.connect(self.status.setText)
@@ -195,7 +199,7 @@ class ResizeVideoDialog(QDialog):
         if self.worker:
             self.worker.cancel.set()
             self.stop_button.setEnabled(False)
-            self.status.setText('Đang dừng chuyển kích thước…')
+            self.status.setText(f'Đang dừng {self.operation_name}…')
 
     def open_result(self):
         if self.result_folder:

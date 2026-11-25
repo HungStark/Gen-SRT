@@ -16,7 +16,17 @@ Mở **Công cụ → Đưa video về cùng kích thước…**, chọn nhiều
 
 Hình được phóng/thu theo cùng một tỉ lệ sao cho **cả hai chiều đều lớn hơn hoặc bằng kích thước đích**, rồi **cắt giữa để bỏ phần dư**. Không thêm viền hay kéo méo hình. Ví dụ đích 1920×1080: video 2520×1080 giữ kích thước rồi cắt 300 pixel mỗi bên; video 1620×720 phóng thành 2430×1080 rồi cắt 255 pixel mỗi bên. Nội dung ở rìa, kể cả chữ phụ đề, có thể bị cắt; tăng độ phân giải không khôi phục chi tiết đã thiếu trong video nguồn.
 
-Kết quả nằm trong thư mục mới `Video_<rộng>x<cao>_<thời gian>_<mã>/`, giữ tên gốc và đổi đuôi thành `.mp4`; tên trùng được thêm số. Tệp `ket_qua_chuyen_kich_thuoc.json` ghi các video đã xử lý, `resize.log` ghi lỗi nếu có. FFmpeg đi kèm bản Windows, không cần cài riêng. Công cụ này thay cho tính năng ghép video trước đó.
+Kết quả nằm trong thư mục mới `Video_<rộng>x<cao>_<thời gian>_<mã>/`, giữ tên gốc và đổi đuôi thành `.mp4`; tên trùng được thêm số. Tệp `ket_qua_chuyen_kich_thuoc.json` ghi các video đã xử lý, `resize.log` ghi lỗi nếu có. FFmpeg đi kèm bản Windows, không cần cài riêng.
+
+## Ghép video theo thứ tự, tối đa 20 phút/phần
+
+Vào **Công cụ → Ghép video theo thứ tự · tối đa 20 phút…**, chọn các video và thư mục lưu. App tự xếp theo số trong tên: `1.mp4`, `2.mp4`, …, `10.mp4`. Các video liên tiếp được ghép thành phần dài tối đa 20 phút; không cắt nhỏ từng video để lấp đầy phần. Ví dụ 8 + 9 + 7 phút tạo phần 17 phút rồi phần 7 phút. Video dài hơn 20 phút được xuất riêng và giữ nguyên bản; app tiếp tục ghép từ video kế tiếp.
+
+Bạn tự nhập **rộng/cao** (số chẵn từ 2 đến 8192 pixel), hoặc chọn mẫu Full HD, HD, video dọc. 1920×1080 là mặc định, không bắt buộc. App kiểm tra kích thước, codec, cấu hình codec, tốc độ khung hình, đơn vị thời gian, tỉ lệ điểm ảnh, hướng xoay và âm thanh. Các video đã tương thích và đúng kích thước chọn sẽ **Ghép nhanh** trực tiếp từ tệp nguồn, giữ codec, tốc độ khung hình và chất lượng, không tạo bản mã hóa trung gian. Đây là [streamcopy của FFmpeg](https://ffmpeg.org/ffmpeg.html#Streamcopy); điều kiện tương thích theo [concat demuxer](https://ffmpeg.org/ffmpeg-formats.html#concat-1).
+
+Nếu cần đổi hình, app giữ tỉ lệ, phóng/thu để phủ đủ hai chiều rồi cắt giữa, không thêm viền hay kéo méo; chữ/hình ở rìa có thể bị cắt. Chỉ khi phải mã hóa hình mới chuyển sang H.264 ở 30 hình/giây. Âm thanh tương thích được sao chép; nếu chỉ âm thanh khác nhau thì giữ hình nguyên bản và chuẩn hóa tiếng sang AAC stereo 48 kHz, thêm khoảng lặng cho đoạn thiếu tiếng. Các video đều không có tiếng không cần tạo thêm tiếng. Nếu ghép trực tiếp thất bại, app thử chuẩn hóa để ghép an toàn. Trạng thái hiển thị phương thức đang dùng, JSON ghi `method` của từng phần. Phần chỉ có một video được sao chép nguyên tệp, giữ kích thước, âm thanh và định dạng gốc, kể cả khi video đó ngắn hơn 20 phút.
+
+Kết quả ở thư mục mới `Ghep_video_<thời gian>_<mã>/`, đánh số `Phan_001`, `Phan_002`… Tệp `ket_qua_ghep_video.json` ghi video nguồn của mỗi phần, kích thước/thời lượng thực tế và trạng thái hoàn thành; `join.log` ghi xử lý/lỗi. App kiểm tra thời lượng sau khi ghép: nếu mã hóa làm dư giới hạn, nguyên video cuối chuyển sang phần sau. Video nguồn không thay đổi. Có thể dừng; các phần đã hoàn thành vẫn được giữ, tệp đang làm dở không được đưa vào kết quả.
 
 ## Luồng riêng: quét bằng GPU Colab
 

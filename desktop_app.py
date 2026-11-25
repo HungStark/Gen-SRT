@@ -193,6 +193,37 @@ def self_test(report_path):
         if len(resized) != 1 or (resized[0]['output']['width'], resized[0]['output']['height']) != (640, 360):
             raise AssertionError('Bundled FFmpeg resize failed')
         report['resized_video'] = str(resized_folder / resized[0]['file'])
+        from subocr.joining import join_videos, plan_parts
+        from subocr.join_ui import JoinVideoDialog
+        if plan_parts([600, 600, 1201, 200, 300]) != [[0, 1], [2], [3, 4]]:
+            raise AssertionError('Bundled twenty-minute grouping failed')
+        join_source = report_path.parent / 'join_2.mp4'
+        shutil.copyfile(video, join_source)
+        joined_folder, joined = join_videos([video, join_source], report_path.parent, 400, 200)
+        if len(joined) != 1 or (joined[0]['output']['width'], joined[0]['output']['height']) != (400, 200):
+            raise AssertionError('Bundled FFmpeg joining failed')
+        join_dialog = JoinVideoDialog(window)
+        join_dialog.width_input.setValue(400)
+        join_dialog.height_input.setValue(200)
+        if join_dialog.preset.currentData() is not None:
+            raise AssertionError('Bundled custom joining resolution failed')
+        join_dialog.show()
+        application.processEvents()
+        join_dialog.grab().save(str(report_path.with_name('joining.png')))
+        join_dialog.reject()
+        report['joined_video'] = str(joined_folder / joined[0]['file'])
+        report['join_twenty_minutes'] = True
+        if joined[0]['method'] != 'video_encode_audio_copy':
+            raise AssertionError('Bundled selective stream conversion failed')
+        fast_source = report_path.parent / 'join_fast_2.mp4'
+        shutil.copyfile(joined_folder / joined[0]['file'], fast_source)
+        fast_folder, fast_parts = join_videos([joined_folder / joined[0]['file'], fast_source], report_path.parent, 400, 200)
+        if len(fast_parts) != 1 or fast_parts[0]['method'] != 'stream_copy':
+            raise AssertionError('Bundled fast joining failed')
+        if 'libx264' in (fast_folder / 'join.log').read_text(encoding='utf-8'):
+            raise AssertionError('Bundled fast joining unexpectedly encoded video')
+        report['join_fast_copy'] = True
+        report['join_selective_streams'] = True
         window.close()
         report.update(ok=True, english=english, chinese=chinese, cues=len(cues),
                       dictionary_words=len(english_frequencies()), colab_bundle=str(folder),

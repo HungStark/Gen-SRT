@@ -61,7 +61,7 @@ def check_cancel(cancel):
         raise ResizeCancelled()
 
 
-def _run_ffmpeg(args, log_path, cancel, on_time):
+def _run_ffmpeg(args, log_path, cancel, on_time, error_message='Không chuyển được kích thước video.'):
     check_cancel(cancel)
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     lines = queue.Queue()
@@ -111,7 +111,7 @@ def _run_ffmpeg(args, log_path, cancel, on_time):
             process.stdout.close()
     if process.returncode:
         tail = '\n'.join(Path(log_path).read_text(encoding='utf-8', errors='replace').splitlines()[-12:])
-        raise ValueError(f'Không chuyển được kích thước video. Xem resize.log trong thư mục kết quả.\n{tail}')
+        raise ValueError(f'{error_message} Xem {Path(log_path).name} trong thư mục kết quả.\n{tail}')
 
 
 def resize_videos(paths, parent, width=1920, height=1080, cancel=None, progress=lambda *args: None):
