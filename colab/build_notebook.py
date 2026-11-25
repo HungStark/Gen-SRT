@@ -15,7 +15,7 @@ def code(text, form=False):
 
 cells = [
     markdown('''
-    # SubLens · OCR phụ đề bằng GPU Colab
+    # SubLens · OCR phụ đề trên Colab
 
     Đây là luồng riêng với app Windows: chọn vùng trong app → xuất gói → quét ở đây → nhập kết quả về app.
     Trong app chọn **Colab GPU → 1. Xuất gói chạy Colab** để lấy `sublens_colab_<tênvideo>.zip`.
@@ -24,16 +24,27 @@ cells = [
     Các video phải cùng kích thước khung hình, vị trí sub, ngôn ngữ và bộ lọc.
     Xử lý lần lượt từng video: tải kết quả ở ô 5, rồi chạy lại **ô 3 → 4 → 5** cho video tiếp theo.
 
-    Chọn **Runtime → Change runtime type → GPU** (ví dụ T4 nếu được cấp), rồi chạy từng ô từ trên xuống.
-    Notebook yêu cầu CUDA thực sự hoạt động; sẽ báo lỗi nếu engine chỉ dùng CPU.
+    Trong **Runtime → Change runtime type**, chọn **T4 GPU** hoặc **CPU**, rồi chọn thiết bị tương ứng ở **ô 0**.
+    Chạy các ô từ trên xuống. Nếu đổi thiết bị ở ô 0, chạy lại ô 1 để cài môi trường tương ứng.
     OCR dùng Python 3.12 trong môi trường riêng, kể cả khi kernel Colab dùng Python 3.13.
-    Cài đặt lần đầu có thể mất vài phút và tải các thư viện CUDA/cuDNN.
+    Cài đặt lần đầu có thể mất vài phút. Chế độ GPU cần thêm thư viện CUDA/cuDNN.
     Video được xử lý trên máy chủ Google. Giữ notebook mở khi quét;
     Colab có thể ngắt phiên hoặc không cấp GPU. Notebook không tự khôi phục một lượt quét bị ngắt.
     [Giới hạn Colab](https://research.google.com/colaboratory/faq.html).
     '''),
     code('''
-    # @title 1. Kiểm tra GPU và cài thư viện
+    # @title 0. Chọn thiết bị OCR
+    ocr_device = "GPU" # @param ["CPU", "GPU", "TPU (chưa hỗ trợ)"]
+
+    if globals().get('OCR_DEVICE') != ocr_device:
+        OCR_PYTHON = output = None
+    OCR_DEVICE = ocr_device
+    if OCR_DEVICE == 'TPU (chưa hỗ trợ)':
+        raise ValueError('PP-OCRv6 hiện chưa hỗ trợ TPU trong SubLens. Chọn CPU hoặc GPU rồi chạy lại ô 0.')
+    print(f'Đã chọn {OCR_DEVICE}. Chạy ô 1 để cài thư viện OCR.')
+    ''', form=True) | {'id': 'sublens-device'},
+    code('''
+    # @title 1. Kiểm tra thiết bị và cài thư viện
     from collections import deque
     import os
     from pathlib import Path
@@ -68,12 +79,16 @@ cells = [
             details = ''.join(tail)
             raise RuntimeError(f'Tiến trình lỗi (mã {returncode}). Log: {log_path}\\n{details}') from None
 
-    gpu = subprocess.run(['nvidia-smi'], capture_output=True, text=True)
-    if gpu.returncode:
-        raise RuntimeError('Chưa có GPU. Chọn Runtime → Change runtime type → GPU rồi chạy lại.')
-    print(gpu.stdout)
-    print('Kernel notebook:', sys.version)
     OCR_PYTHON = None
+    if globals().get('OCR_DEVICE') not in ('CPU', 'GPU'):
+        raise RuntimeError('Chọn CPU hoặc GPU ở ô 0 và chạy ô đó trước.')
+    if OCR_DEVICE == 'GPU':
+        try:
+            gpu = subprocess.run(['nvidia-smi'], capture_output=True, text=True, check=True)
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            raise RuntimeError('Chưa có GPU NVIDIA. Chọn T4 GPU trong Runtime → Change runtime type hoặc chọn CPU ở ô 0.') from None
+        print(gpu.stdout)
+    print('Kernel notebook:', sys.version)
     bootstrap = Path('/content/sublens_bootstrap')
     if not (bootstrap / 'uv/__main__.py').is_file():
         run_logged([sys.executable, '-m', 'pip', 'install', '--target', str(bootstrap), 'uv==0.11.23'])
@@ -90,27 +105,31 @@ cells = [
     run_logged([*uv, 'pip', 'install', '--python', str(python), '--only-binary', ':all:',
                 'rapidocr==3.10.0', 'numpy==2.2.6', 'opencv-python-headless==4.11.0.86',
                 'av==16.0.1', 'Pillow==11.2.1'], env=uv_env)
-    run_logged([*uv, 'pip', 'install', '--python', str(python), '--only-binary', ':all:',
-                'onnxruntime-gpu[cuda,cudnn]==1.23.2'], env=uv_env)
+    ort_package = 'onnxruntime-gpu[cuda,cudnn]==1.23.2' if OCR_DEVICE == 'GPU' else 'onnxruntime==1.23.2'
+    run_logged([*uv, 'pip', 'install', '--python', str(python), '--only-binary', ':all:', ort_package], env=uv_env)
     OCR_ENV = dict(os.environ)
     for key in ('PYTHONPATH', 'PYTHONHOME'):
         OCR_ENV.pop(key, None)
     OCR_ENV['PYTHONUNBUFFERED'] = '1'
-    gpu_check = textwrap.dedent("""
+    ocr_check = textwrap.dedent("""
     import sys
     import av, cv2
     import onnxruntime as ort
     print('Python OCR:', sys.version, flush=True)
     print('ONNX Runtime:', ort.__version__, ort.get_available_providers(), flush=True)
-    ort.preload_dlls(directory='')
+    device = sys.argv[1]
+    provider = 'CPUExecutionProvider'
+    if device == 'GPU':
+        ort.preload_dlls(directory='')
+        provider = 'CUDAExecutionProvider'
     from rapidocr import RapidOCR
-    if 'CUDAExecutionProvider' not in ort.get_available_providers():
-        raise RuntimeError('Thiếu runtime CUDA. Chạy lại ô cài đặt và chọn GPU.')
-    print('Runtime CUDA sẵn sàng. Ô 4 sẽ kiểm tra GPU trên model PP-OCRv6 trong gói.', flush=True)
+    if provider not in ort.get_available_providers():
+        raise RuntimeError(f'Thiếu {provider} cho chế độ {device}. Kiểm tra thiết bị rồi chạy lại ô 1.')
+    print(f'ONNX Runtime sẵn sàng cho {device}.', flush=True)
     """)
-    run_logged([str(python), '-u', '-c', gpu_check], env=OCR_ENV)
+    run_logged([str(python), '-u', '-c', ocr_check, OCR_DEVICE], env=OCR_ENV)
     OCR_PYTHON = str(python)
-    print('Đã cài xong. Chạy ô 2 để tải gói sublens_colab_<tênvideo>.zip.')
+    print('Đã cài xong. Chạy ô 2 để tải gói nếu chưa tải.')
     '''),
     code('''
     # @title 2. Nhập tên video và tải gói .zip xuất từ app
@@ -205,6 +224,8 @@ cells = [
 
     import shutil
     video = output = None
+    if not globals().get('OCR_PYTHON'):
+        raise RuntimeError('Chạy thành công ô 1 trước.')
     result_folder_name = clean_result_name(result_name_for_this_video.strip() or video_name)
     if video_source == 'Google Drive':
         from google.colab import drive
@@ -231,7 +252,7 @@ cells = [
     print('Video sẵn sàng:', video)
     ''' , form=True),
     code('''
-    # @title 4. Quét OCR bằng GPU
+    # @title 4. Quét OCR
     save_results_to_drive = True # @param {type:"boolean"}
 
     # A new output directory for every run prevents an older result being downloaded after an error.
@@ -247,7 +268,9 @@ cells = [
     run_output.mkdir()
     command = [OCR_PYTHON, '-u', str(workspace / 'colab/run_job.py'),
                '--job', str(workspace / 'job.json'), '--video', str(video), '--output', str(run_output)]
-    # The child streams progress and checks CUDA on the actual OCR sessions.
+    if OCR_DEVICE == 'CPU':
+        command.append('--cpu')
+    print(f'Đang quét OCR bằng {OCR_DEVICE}.')
     run_logged(command, log_path=run_output / 'ocr.log', env=OCR_ENV)
     output = run_output
     if save_results_to_drive:
@@ -302,7 +325,7 @@ notebook = {'cells': cells,
                          'language_info': {'name': 'python'}},
             'nbformat': 4, 'nbformat_minor': 5}
 if __name__ == '__main__':
-    for index, cell in enumerate(cells):
+    for index, cell in enumerate(cell for cell in cells if 'id' not in cell):
         cell['id'] = f'sublens-{index:02d}'
     target = Path(__file__).with_name('SubLens_Colab.ipynb')
     target.write_text(json.dumps(notebook, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

@@ -74,6 +74,6 @@ if __name__ == '__main__':
     parser.add_argument('--job', required=True)
     parser.add_argument('--video', required=True)
     parser.add_argument('--output', required=True)
-    parser.add_argument('--cpu', action='store_true', help='Chỉ dùng để kiểm tra cục bộ, không cần GPU.')
+    parser.add_argument('--cpu', action='store_true', help='Chạy OCR bằng CPU.')
     args = parser.parse_args()
     run(args.job, args.video, args.output, use_cuda=not args.cpu)

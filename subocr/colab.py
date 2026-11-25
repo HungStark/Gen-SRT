@@ -210,7 +210,7 @@ def export_bundle(parent, video_path, cfg, width, height, duration, reusable=Fal
         shutil.copyfile(notebook, folder / notebook.name)
         (folder / 'HUONG_DAN.txt').write_text(
             '1. Mở https://colab.research.google.com/ và tải notebook SubLens_Colab.ipynb lên.\n'
-            '2. Chọn Runtime > Change runtime type > GPU rồi chạy lần lượt các ô.\n'
+            '2. Chọn T4 GPU hoặc CPU trong Runtime > Change runtime type, chọn cùng thiết bị ở ô 0 rồi chạy lần lượt các ô.\n'
             f'3. Khi được hỏi, tải {archive_name} lên. Video gốc tải riêng hoặc chọn từ Google Drive.\n'
             + (f'Gói dùng lại: chọn bất kỳ video {width} × {height} có cùng vùng sub/ngôn ngữ/bộ lọc.\n'
                'Sau mỗi video, tải kết quả ở ô 5 rồi quay lại ô 3 chọn video tiếp theo; không cần tải lại gói.\n'
