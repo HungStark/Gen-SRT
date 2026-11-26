@@ -8,12 +8,14 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtWidgets import QApplication, QFileDialog
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit
 from app import MainWindow, configure_app
 from subocr.join_ui import JoinVideoDialog
 
 root = Path(__file__).resolve().parents[1]
 application = QApplication([])
+application.setPalette(QPalette(QColor('#252525')))
 configure_app(application)
 window = MainWindow()
 assert window.resize_video_action.isEnabled() and window.join_video_action.isEnabled()
@@ -24,6 +26,10 @@ with tempfile.TemporaryDirectory(dir=root / 'test_artifacts') as temporary:
         shutil.copyfile(root / 'test_artifacts/demo_en.mp4', path)
     dialog = JoinVideoDialog(window)
     dialog.show()
+    application.processEvents()
+    for editor in dialog.findChildren(QLineEdit):
+        assert editor.palette().color(QPalette.Base).name() == '#ffffff'
+        assert editor.palette().color(QPalette.Text).name() == '#000000'
     dialog.width_input.setValue(400)
     dialog.height_input.setValue(200)
     assert dialog.preset.currentData() is None

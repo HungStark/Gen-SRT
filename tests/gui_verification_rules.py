@@ -9,8 +9,10 @@ import uuid
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QItemSelectionModel
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QAbstractItemView
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QAbstractItemView, QLineEdit
 from app import MainWindow, configure_app
 from subocr.core import Cue, Settings
 from subocr.colab import write_result, video_metadata
@@ -21,6 +23,7 @@ from subocr.video import ScanStats
 root = Path('test_artifacts/verification_rules').resolve()
 root.mkdir(exist_ok=True)
 application = QApplication([])
+application.setPalette(QPalette(QColor('#252525')))
 configure_app(application)
 window = MainWindow()
 video = Path('test_artifacts/demo_zh.mp4').resolve()
@@ -98,11 +101,46 @@ with tempfile.TemporaryDirectory(dir=root) as temporary:
     assert dialog.drop_numbers_button.isEnabled()
     dialog.table.item(2, 2).setText('酒')
     assert not dialog.drop_numbers_button.isEnabled()
-    dialog.reject()
-    window.undo()
-    window.undo()
-    window.undo()
+    dialog.undo_button.click()
+    dialog.undo_button.click()
+    dialog.undo_button.click()
     assert [item.cue.text for item in window.review_candidates] == original
+    dialog.reject()
+
+    window.undo_stack.clear()
+    window.review_candidates = [ReviewCandidate(Cue(1, 2, '酒', .79), 'Test')]
+    dialog = VerificationDialog(window)
+    dialog.show()
+    application.processEvents()
+    assert not dialog.undo_button.isEnabled()
+    dialog.table.editItem(dialog.table.item(0, 2))
+    application.processEvents()
+    editor = next(widget for widget in dialog.table.findChildren(QLineEdit) if widget.isVisible())
+    assert editor.palette().color(QPalette.Base).name() == '#ffffff'
+    assert editor.palette().color(QPalette.Text).name() == '#000000'
+    dialog.grab().save(str(root/'review_light_edit.png'))
+    editor.setText('7')
+    QTest.keyClick(editor, Qt.Key_Return)
+    application.processEvents()
+    assert window.review_candidates[0].cue.text == '7' and dialog.drop_numbers_button.isEnabled()
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+        dialog.drop_numbers_button.click()
+    assert not window.review_candidates and dialog.isVisible() and dialog.undo_button.isEnabled()
+    dialog.undo_button.click()
+    assert window.review_candidates[0].cue.text == '7'
+    dialog.table.setFocus()
+    QTest.keyClick(dialog.table, Qt.Key_Z, Qt.ControlModifier)
+    assert window.review_candidates[0].cue.text == '酒' and dialog.rows() == [0]
+    assert not dialog.undo_button.isEnabled()
+    dialog.keep_button.click()
+    assert not window.review_candidates and dialog.isVisible() and window.cues[0].text == '酒'
+    dialog.undo_button.click()
+    assert not window.cues and window.review_candidates[0].cue.text == '酒'
+    dialog.drop_button.click()
+    assert not window.review_candidates and dialog.isVisible()
+    dialog.undo_button.click()
+    assert window.review_candidates[0].cue.text == '酒'
+    dialog.reject()
 late_dialog = VerificationDialog(window)
 late_dialog.reject()
 window.review_candidates = []

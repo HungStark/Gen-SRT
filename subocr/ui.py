@@ -10,7 +10,7 @@ import uuid
 
 import cv2
 from PySide6.QtCore import Qt, QThread, Signal, QRectF, QSize, QEvent, QTimer
-from PySide6.QtGui import QColor, QImage, QPixmap, QPainter, QPen, QFontDatabase, QFont, QShortcut, QKeySequence
+from PySide6.QtGui import QColor, QImage, QPixmap, QPainter, QPen, QFontDatabase, QFont, QShortcut, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QComboBox, QCheckBox, QDoubleSpinBox, QSpinBox, QSlider, QProgressBar,
@@ -1373,7 +1373,8 @@ QPushButton:disabled { color: #9aa5b3; background: #f2f4f7; border-color: #dce1e
 QPushButton#primary { background: #167968; color: white; border-color: #167968; font-weight: 600; }
 QPushButton#primary:hover { background: #106253; }
 QPushButton#primary:disabled { background: #b7ccc7; border-color: #b7ccc7; }
-QComboBox, QDoubleSpinBox { background: white; padding: 5px; border: 1px solid #cad3df; border-radius: 4px; }
+QComboBox { background: white; color: black; padding: 5px; border: 1px solid #cad3df; border-radius: 4px; }
+QAbstractSpinBox { color: black; }
 QMenu#colabMenu { background: #262b34; color: #ffffff; border: 1px solid #526174; padding: 4px; }
 QMenu#colabMenu::item { color: #ffffff; padding: 7px 12px; }
 QMenu#colabMenu::item:selected { color: #ffffff; background: #167968; }
@@ -1382,6 +1383,7 @@ QComboBox#languageSelector QAbstractItemView { background: #262b34; color: #ffff
 QComboBox#languageSelector QAbstractItemView::item { color: #ffffff; background: #262b34; min-height: 26px; }
 QComboBox#languageSelector QAbstractItemView::item:selected { color: #ffffff; background: #167968; }
 QPlainTextEdit, QListWidget, QTableWidget { background: white; border: 1px solid #d5dce6; border-radius: 3px; selection-background-color: #c8e3f5; selection-color: #172b42; }
+QLineEdit, QPlainTextEdit, QTextEdit { background: white; color: black; selection-background-color: #c8e3f5; selection-color: black; }
 QGroupBox { border: 1px solid #d5dce6; border-radius: 5px; margin-top: 8px; padding: 10px 6px 6px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53657b; }
 QGroupBox#previewGroup { margin-top: 6px; padding: 6px 4px 4px; }
@@ -1406,4 +1408,6 @@ def configure_app(application):
     font.setFamilies(['Segoe UI', 'Microsoft YaHei'])
     application.setFont(font)
     application.setStyle('Fusion')
+    # Keep unstyled parts of Qt controls compatible with the light stylesheet.
+    application.setPalette(QPalette(QColor('#f7f9fc')))
     application.setStyleSheet(STYLE)
