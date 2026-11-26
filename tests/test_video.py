@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -89,6 +89,22 @@ class AdaptiveTests(unittest.TestCase):
         self.assertAlmostEqual(cues[0].end, 8.)
         self.assertEqual(stats.retry_calls, 1)
         self.assertEqual(stats.uncertain_samples, 1)
+
+    def test_offset_crop_uses_original_video_center_for_reads_and_retries(self):
+        stream = SimpleNamespace(duration=1, time_base=.1, average_rate=10, width=96, height=16)
+        metadata = SimpleNamespace(streams=SimpleNamespace(video=[stream]))
+        frame = np.zeros((16, 96, 3), dtype=np.uint8)
+        cfg = Settings((8, 0, 64, 16), centered_subtitles=True, verify_subtitles=False)
+        engine = Mock()
+        engine.read.side_effect = [Observation(uncertain=True), Observation('你好', .99)]
+        with patch('subocr.video.av.open', return_value=nullcontext(metadata)), \
+                patch('subocr.video.frames', return_value=iter([(0, .1, frame)])):
+            cues = extract('fake.mp4', cfg, engine, threading.Event())
+        self.assertEqual([cue.text for cue in cues], ['你好'])
+        self.assertEqual(engine.read.call_count, 2)
+        for call in engine.read.call_args_list:
+            self.assertEqual(call.args[0].shape, (16, 64, 3))
+            self.assertEqual(call.kwargs['subtitle_center_x'], 40.)
 
     def test_final_partial_interval_is_checked(self):
         times = [i * .04 for i in range(59)]

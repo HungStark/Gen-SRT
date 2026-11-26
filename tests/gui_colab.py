@@ -29,10 +29,11 @@ def run():
     for lang in ('zh', 'en'):
         video = ROOT / f'test_artifacts/demo_{lang}.mp4'
         window.open_video(video)
-        window.canvas.roi = (20, 410, 920, 110)
+        window.canvas.roi = (20, 410, 820, 110)  # Crop center is left of the video center.
         window.language.setCurrentIndex(0 if lang == 'zh' else 1)
         # Exercise the normal workflow: read a frame and keep line locking enabled.
         window.lock_line.setChecked(True)
+        window.centered_subtitles_check.setChecked(True)
         window.slider.setValue(800)
         preview = engine.read(window.canvas.frame, window.settings(use_bands=False))
         window.job_done((engine, preview, 'preview'))
@@ -52,11 +53,13 @@ def run():
                         '--output', str(result_dir), '--cpu'], cwd=extracted, check=True)
         result = result_dir / 'result.sublens.json'
         cfg, cues, stats, device = load_result(result, video)
+        assert cfg.centered_subtitles
         assert len(cues) == 3, [(c.start, c.end, c.text) for c in cues]
         assert device == 'cpu' and stats.ocr_calls > 0
         with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(result), '')):
             window.import_colab()
         assert window.cues == cues and window.table.rowCount() == 3
+        assert window.centered_subtitles_check.isChecked()
         assert window.result_language == lang and window.last_scan_stats.ocr_calls == stats.ocr_calls
         # Reject a result for another video without touching the existing subtitles.
         other = ROOT / f'test_artifacts/demo_{"en" if lang == "zh" else "zh"}.mp4'

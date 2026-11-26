@@ -71,9 +71,10 @@ def equivalent(a: Observation, b: Observation, strict=True) -> bool:
 
 class IntervalReader:
     """Cache readings within one sampling interval; retry uncertain frames only once."""
-    def __init__(self, cfg, engine, cancel, stats, verifier=None):
+    def __init__(self, cfg, engine, cancel, stats, verifier=None, *, subtitle_center_x=None):
         self.cfg, self.engine, self.cancel, self.stats = cfg, engine, cancel, stats
         self.verifier = verifier
+        self.ocr_options = {'subtitle_center_x': subtitle_center_x} if subtitle_center_x is not None else {}
 
     def check_cancel(self):
         if self.cancel.is_set():
@@ -87,7 +88,7 @@ class IntervalReader:
         self.stats.ocr_calls += 1
         if refine:
             self.stats.refinement_calls += 1
-        observation = self.engine.read(sample.image, self.cfg)
+        observation = self.engine.read(sample.image, self.cfg, **self.ocr_options)
         if observation.uncertain:
             self.check_cancel()
             source = prepare_ocr_image(sample.image, self.cfg)
@@ -105,7 +106,7 @@ class IntervalReader:
                 enhanced[~mask] = 0
             self.stats.ocr_calls += 1
             self.stats.retry_calls += 1
-            retry = self.engine.read(enhanced, self.cfg)
+            retry = self.engine.read(enhanced, self.cfg, **self.ocr_options)
             if retry.text and not retry.uncertain:
                 observation = retry
         sample.observation = observation
@@ -160,12 +161,14 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
         x, y, w, h = cfg.roi
         if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > stream.width or y + h > stream.height:
             raise ValueError('Vùng OCR nằm ngoài khung hình. Hãy chọn lại vùng phụ đề.')
+        subtitle_center_x = cfg.subtitle_center_x(stream.width)
     adaptive = cfg.algorithm == 'adaptive' and cfg.interval > 0
     builder = CueBuilder(cfg.min_duration, strict=adaptive)
     # Only ROI images for the current interval stay in memory.
     verifier = SubtitleVerifier(cfg)
     reviews = review_candidates if review_candidates is not None else []
-    reader = IntervalReader(replace(cfg, roi=(0, 0, w, h)), engine, cancel, stats, verifier)
+    reader = IntervalReader(replace(cfg, roi=(0, 0, w, h)), engine, cancel, stats, verifier,
+                            subtitle_center_x=subtitle_center_x)
     previous = None
     pending = []
     last_time, last_duration = 0., nominal

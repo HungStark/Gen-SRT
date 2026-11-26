@@ -62,6 +62,38 @@ class Settings:
     brightness_min: int | None = None
     verify_subtitles: bool = True
     subtitle_style: dict | None = None
+    centered_subtitles: bool = False
+
+    def subtitle_center_x(self, frame_width: int) -> float | None:
+        """Return the video center in OCR crop coordinates when filtering is enabled."""
+        if not self.centered_subtitles:
+            return None
+        x, _, width, _ = self.roi
+        center = frame_width / 2 - x
+        if not 0 < center < width:
+            raise ValueError('Khi bật Ưu tiên phụ đề căn giữa, vùng OCR phải bao qua trục giữa video.')
+        return center
+
+
+def _horizontal_runs(row: list[Line], width: int, centered: bool):
+    row.sort(key=lambda line: line.box[0])
+    limit = max(3 * float(np.median([line.box[3] - line.box[1] for line in row])), width * .04)
+    run = []
+    for line in row:
+        if run:
+            previous = run[-1]
+            gap = line.box[0] - previous.box[2]
+            if centered:
+                smaller, larger = sorted((line.box[3] - line.box[1], previous.box[3] - previous.box[1]))
+                split = gap > max(3, .85 * smaller) or larger > 1.65 * smaller
+            else:
+                split = gap > limit
+            if split:
+                yield run
+                run = []
+        run.append(line)
+    if run:
+        yield run
 
 
 def ocr_brightness_mask(image: np.ndarray, cfg: Settings):
@@ -264,8 +296,9 @@ class OcrEngine:
         result = self.engine.text_rec(TextRecInput(img=image))
         return str(result.txts[0]), float(result.scores[0])
 
-    def read(self, frame: np.ndarray, cfg: Settings) -> Observation:
+    def read(self, frame: np.ndarray, cfg: Settings, *, subtitle_center_x: float | None = None) -> Observation:
         x, y, w, h = cfg.roi
+        video_center = cfg.subtitle_center_x(frame.shape[1]) if subtitle_center_x is None else subtitle_center_x
         crop = frame[y:y + h, x:x + w]
         if crop.size == 0:
             raise ValueError('Vùng OCR rỗng. Hãy chọn lại vùng phụ đề.')
@@ -293,36 +326,31 @@ class OcrEngine:
                 rows.append([line])
             else:
                 target.append(line)
-        # Same baseline is insufficient: scene text far away from the caption must stay separate.
-        horizontal_runs = []
-        for row in rows:
-            row.sort(key=lambda line: line.box[0])
-            limit = max(3 * float(np.median([line.box[3] - line.box[1] for line in row])), w * .04)
-            run = []
-            for line in row:
-                if run and line.box[0] - run[-1].box[2] > limit:
-                    horizontal_runs.append(run)
-                    run = []
-                run.append(line)
-            if run:
-                horizontal_runs.append(run)
+        runs = ((index, run) for index, row in enumerate(rows)
+                for run in _horizontal_runs(row, w, video_center is not None))
         lines = []
-        uncertain = False
-        for row in horizontal_runs:
-            row.sort(key=lambda r: r.box[0])
-            sep = '' if has_han(''.join(r.text for r in row)) else ' '
-            box = (min(r.box[0] for r in row), min(r.box[1] for r in row),
-                   max(r.box[2] for r in row), max(r.box[3] for r in row))
-            text = sep.join(r.text for r in row)
-            score = sum(r.score * max(1, len(r.text)) for r in row) / sum(max(1, len(r.text)) for r in row)
+        candidates = []
+        centered_candidates = {}
+        for row_index, run in runs:
+            sep = '' if has_han(''.join(r.text for r in run)) else ' '
+            box = (min(r.box[0] for r in run), min(r.box[1] for r in run),
+                   max(r.box[2] for r in run), max(r.box[3] for r in run))
+            left, top, right, bottom = box
+            text = sep.join(r.text for r in run)
+            score = sum(r.score * max(1, len(r.text)) for r in run) / sum(max(1, len(r.text)) for r in run)
+            if video_center is not None:
+                distance = abs((left + right) / 2 - video_center)
+                tolerance = max(3, min(w * .025, (bottom - top) * .75))
+                if distance > tolerance:
+                    # Keep the rejected box available for the read-preview overlay.
+                    lines.append(Line(text, score, box))
+                    continue
             if cfg.language == 'en' and matches_language(text, 'en'):
-                left, top, right, bottom = box
                 patch = enlarged[max(0, round(top * scale) - 2): min(enlarged.shape[0], round(bottom * scale) + 2),
                                  max(0, round(left * scale) - 2): min(enlarged.shape[1], round(right * scale) + 2)]
                 if patch.size:
                     text, score = self.read_english(tight_english_patch(patch))
             line = Line(text, score, box)
-            left, top, right, bottom = box
             center = (top + bottom) / (2 * h)
             height = (bottom - top) / h
             band_ok = not cfg.line_bands or any(abs(center - cy) < max(.045, bh * .65)
@@ -339,9 +367,20 @@ class OcrEngine:
             # Scene lettering with a steep baseline is unlikely to be a horizontal subtitle.
             numeric_in_band = (bool(cfg.line_bands) or cfg.verify_subtitles) and band_ok and bool(re.search(r'\d', text)) and not has_han(text) and not re.search('[a-zA-Z]', text)
             candidate = (matches_language(text, cfg.language) or numeric_in_band) and band_ok and color_ok
-            line.accepted = score >= cfg.confidence and candidate
-            uncertain = uncertain or (candidate and score < cfg.confidence)
             lines.append(line)
+            if not candidate:
+                continue
+            if video_center is None:
+                candidates.append(line)
+            else:
+                rank = (distance, -score)
+                best = centered_candidates.get(row_index)
+                if best is None or rank < best[0]:
+                    centered_candidates[row_index] = (rank, line)
+        candidates.extend(line for _, line in centered_candidates.values())
+        for line in candidates:
+            line.accepted = line.score >= cfg.confidence
+        uncertain = any(not line.accepted for line in candidates)
         selected = [line for line in lines if line.accepted]
         text = '\n'.join(line.text for line in selected)
         signature = subtitle_mask(crop, selected, cfg.color, cfg.color_tolerance) if cfg.language == 'en' and len(normalized(text)) >= 20 else None

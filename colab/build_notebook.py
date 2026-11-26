@@ -192,6 +192,7 @@ cells = [
         raise ValueError('Gói thiếu model PP-OCRv6 đã chọn. Xuất lại từ app mới.')
     print('Model: PP-OCRv6', cfg.model_size)
     print('Ngưỡng sáng trước OCR:', getattr(cfg, 'brightness_min', None))
+    print('Ưu tiên phụ đề căn giữa:', 'bật' if getattr(cfg, 'centered_subtitles', False) else 'tắt')
     print('Kiểm chứng phụ đề nghi vấn:', getattr(cfg, 'verify_subtitles', True))
     style = getattr(cfg, 'subtitle_style', None)
     print('Mẫu hình thức phụ đề:', str(style['samples']) + ' dòng' if style else 'chưa lấy mẫu')

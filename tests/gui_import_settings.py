@@ -31,7 +31,8 @@ window.show()
 cfg = Settings((25, 340, 900, 180), 'en', interval=.25, confidence=.7734,
                line_bands=[(.65, .18), (.88, .12)], color=(250, 240, 230),
                color_tolerance=45, min_duration=.12, algorithm='linear',
-               boundary_precision=.06, device='gpu', model_size='medium', brightness_min=210)
+               boundary_precision=.06, device='gpu', model_size='medium', brightness_min=210,
+               centered_subtitles=True)
 cues = [Cue(.5, 1.5, 'Hello world.', .96)]
 
 with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
@@ -54,6 +55,7 @@ with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
     assert window.language.currentData() == 'en'
     assert window.color_check.isChecked() and window.selected_color == cfg.color
     assert window.brightness_check.isChecked() and window.brightness_value.value() == 210
+    assert window.centered_subtitles_check.isChecked()
     assert window.ocr_device.currentData() == 'gpu' and window.ocr_model.currentData() == 'medium'
     assert window.lock_line.isChecked() and window.line_picker.count() == 2
     assert len(window.cues) == 1 and window.undo_stack == []
@@ -89,7 +91,8 @@ with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
 
     # A canceled replacement does not change settings or results.
     disabled = replace(cfg, roi=(30, 350, 880, 170), language='zh', color=None,
-                       brightness_min=None, line_bands=[], confidence=0, model_size='tiny', device='cpu')
+                       brightness_min=None, line_bands=[], confidence=0, model_size='tiny', device='cpu',
+                       centered_subtitles=False)
     job['settings'] = asdict(disabled)
     write_result(path, job, cues, ScanStats(), 'cpu')
     import_path(path, QMessageBox.No)
@@ -101,6 +104,7 @@ with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
     assert asdict(window.settings()) == asdict(disabled)
     assert not window.color_check.isChecked() and window.selected_color is None
     assert not window.brightness_check.isChecked()
+    assert not window.centered_subtitles_check.isChecked()
     assert not window.brightness_slider.isEnabled()
     assert not window.lock_line.isChecked() and window.line_picker.count() == 0
     assert window.canvas.lines == []

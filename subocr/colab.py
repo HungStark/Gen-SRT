@@ -106,13 +106,15 @@ def validate_job(data):
     # Schema 1 results exported before PP-OCRv6 remain importable.
     if isinstance(raw, dict):
         raw = {'device': 'cpu', 'model_size': 'small', 'brightness_min': None,
-               'verify_subtitles': True, 'subtitle_style': None, **raw}
+               'verify_subtitles': True, 'subtitle_style': None, 'centered_subtitles': False, **raw}
     if not isinstance(raw, dict) or set(raw) != {f.name for f in fields(Settings)}:
         raise ValueError('Cấu hình OCR không hợp lệ.')
     if raw['device'] not in ('cpu', 'gpu') or raw['model_size'] not in ('tiny', 'small', 'medium'):
         raise ValueError('Thiết bị hoặc model OCR không hợp lệ.')
     if type(raw['verify_subtitles']) is not bool:
         raise ValueError('Chế độ kiểm chứng phụ đề không hợp lệ.')
+    if type(raw['centered_subtitles']) is not bool:
+        raise ValueError('Tùy chọn phụ đề căn giữa không hợp lệ.')
     raw['subtitle_style'] = validate_style(raw['subtitle_style'])
     roi = raw['roi']
     if not isinstance(roi, (list, tuple)) or len(roi) != 4 or any(type(v) is not int for v in roi):
@@ -145,8 +147,9 @@ def validate_job(data):
         if not isinstance(color, (list, tuple)) or len(color) != 3:
             raise ValueError('Màu chữ không hợp lệ.')
         color = tuple(_number(value, 'Màu chữ', 0, 255) for value in color)
-    return Settings(**{**raw, **numeric, 'roi': tuple(roi), 'line_bands': portable_bands,
-                       'color': color})
+    cfg = Settings(**{**raw, **numeric, 'roi': tuple(roi), 'line_bands': portable_bands, 'color': color})
+    cfg.subtitle_center_x(video['width'])
+    return cfg
 
 
 def verify_video(job, path):

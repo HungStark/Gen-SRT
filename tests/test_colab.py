@@ -137,14 +137,27 @@ class ColabTests(unittest.TestCase):
     def test_legacy_settings_remain_importable_but_invalid_models_are_rejected(self):
         legacy = copy.deepcopy(self.job)
         del legacy['settings']['device'], legacy['settings']['model_size'], legacy['settings']['brightness_min']
+        del legacy['settings']['centered_subtitles']
         cfg = validate_job(legacy)
         self.assertEqual((cfg.device, cfg.model_size), ('cpu', 'small'))
         self.assertIsNone(cfg.brightness_min)
+        self.assertFalse(cfg.centered_subtitles)
         for key, value in [('device', 'cuda'), ('model_size', 'large')]:
             broken = copy.deepcopy(self.job)
             broken['settings'][key] = value
             with self.assertRaises(ValueError):
                 validate_job(broken)
+
+    def test_centered_subtitles_require_a_boolean_and_a_crop_covering_the_axis(self):
+        job = copy.deepcopy(self.job)
+        job['settings']['centered_subtitles'] = True
+        self.assertTrue(validate_job(job).centered_subtitles)
+        job['settings']['centered_subtitles'] = 'true'
+        with self.assertRaisesRegex(ValueError, 'căn giữa'):
+            validate_job(job)
+        job['settings'].update(centered_subtitles=True, roi=[0, 70, 110, 20])
+        with self.assertRaisesRegex(ValueError, 'trục giữa'):
+            validate_job(job)
 
     def test_brightness_threshold_roundtrip_and_invalid_values(self):
         job = copy.deepcopy(self.job)

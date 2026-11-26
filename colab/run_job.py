@@ -32,6 +32,8 @@ def run(job_path, video_path, output_dir, use_cuda=True):
             raise RuntimeError('Chưa có CUDAExecutionProvider. Chọn runtime GPU rồi chạy lại ô cài đặt.')
     print(f'Đang nạp PP-OCRv6 {cfg.model_size} · {cfg.device.upper()}…', flush=True)
     print('Kiểm chứng phụ đề nghi vấn:', cfg.verify_subtitles, flush=True)
+    if cfg.centered_subtitles:
+        print('Ưu tiên phụ đề căn giữa: bật', flush=True)
     if cfg.subtitle_style:
         print(f'Đối chiếu mẫu hình thức từ {cfg.subtitle_style["samples"]} dòng.', flush=True)
     if cfg.brightness_min is not None:

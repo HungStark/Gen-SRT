@@ -533,6 +533,10 @@ class MainWindow(QMainWindow):
         self.lock_line = QCheckBox('Khóa vị trí dòng theo kết quả đọc thử')
         self.lock_line.setChecked(True)
         layout.addWidget(self.lock_line)
+        self.centered_subtitles_check = QCheckBox('Ưu tiên phụ đề căn giữa')
+        self.centered_subtitles_check.setToolTip('Giữ cụm chữ gần trục giữa của video trên từng hàng. Vùng khoanh cần bao qua trục giữa.')
+        self.centered_subtitles_check.toggled.connect(self.invalidate_preview)
+        layout.addWidget(self.centered_subtitles_check)
         row = QHBoxLayout()
         row.addWidget(QLabel('Ngưỡng tin cậy OCR:'))
         self.confidence = ConfidenceSpinBox()
@@ -782,19 +786,22 @@ class MainWindow(QMainWindow):
         if self.color_check.isChecked() and self.selected_color is None:
             raise ValueError('Bấm Chọn màu… trong Tùy chọn hoặc chuột phải lên nét chữ để chọn màu; hoặc tắt lọc màu.')
         base = self._ocr_settings or Settings(self.canvas.roi)
-        return replace(base, roi=self.canvas.roi, language=self.language.currentData(),
-                        confidence=self.confidence.value(),
-                        line_bands=copy.deepcopy(self.preview_bands) if use_bands and self.lock_line.isChecked() else [],
-                        color=self.selected_color if self.color_check.isChecked() else None,
-                        device=self.ocr_device.currentData(), model_size=self.ocr_model.currentData(),
-                        verify_subtitles=self.verify_subtitles_check.isChecked(),
-                        subtitle_style=copy.deepcopy(self.subtitle_style),
-                        brightness_min=self.brightness_value.value() if self.brightness_check.isChecked() else None)
+        cfg = replace(base, roi=self.canvas.roi, language=self.language.currentData(),
+                      confidence=self.confidence.value(),
+                      line_bands=copy.deepcopy(self.preview_bands) if use_bands and self.lock_line.isChecked() else [],
+                      color=self.selected_color if self.color_check.isChecked() else None,
+                      device=self.ocr_device.currentData(), model_size=self.ocr_model.currentData(),
+                      verify_subtitles=self.verify_subtitles_check.isChecked(),
+                      subtitle_style=copy.deepcopy(self.subtitle_style),
+                      brightness_min=self.brightness_value.value() if self.brightness_check.isChecked() else None,
+                      centered_subtitles=self.centered_subtitles_check.isChecked())
+        cfg.subtitle_center_x(self.canvas.frame.shape[1])
+        return cfg
 
     def apply_ocr_settings(self, cfg):
         """Restore a validated result configuration without signals erasing locked bands."""
         controls = (self.language, self.confidence, self.lock_line, self.color_check, self.verify_subtitles_check,
-                    self.brightness_check, self.brightness_slider, self.brightness_value,
+                    self.brightness_check, self.brightness_slider, self.brightness_value, self.centered_subtitles_check,
                     self.ocr_device, self.ocr_model, self.line_picker)
         blocked = [(widget, widget.blockSignals(True)) for widget in controls]
         self.filter_preview_timer.stop()
@@ -806,6 +813,7 @@ class MainWindow(QMainWindow):
             self._capture_style_pending = False
             self.update_style_label()
             self.verify_subtitles_check.setChecked(cfg.verify_subtitles)
+            self.centered_subtitles_check.setChecked(cfg.centered_subtitles)
             self.canvas.roi = tuple(cfg.roi)
             self.canvas.lines = []
             self.preview_lines = []
@@ -1051,7 +1059,8 @@ class MainWindow(QMainWindow):
             self.log.setPlainText('\n'.join(f'{"GIỮ" if line.accepted else "LOẠI"} · {line.score:.0%} · {line.text}' for line in result.lines)
                                   or 'Không thấy chữ. Hãy thử khung hình khác hoặc khoanh lại vùng sub.')
             if not result.text and result.lines:
-                self.log.appendPlainText('Kiểm tra ngôn ngữ, ngưỡng OCR hoặc màu mẫu trong Tùy chọn.')
+                self.log.appendPlainText('Không có cụm chữ căn giữa đạt bộ lọc.' if cfg.centered_subtitles else
+                                         'Kiểm tra ngôn ngữ, ngưỡng OCR hoặc màu mẫu trong Tùy chọn.')
             if cfg.verify_subtitles and any(risk_reason(line.text, line.score) for line in result.lines):
                 self.log.appendPlainText('Dòng toàn số hoặc chữ ngắn chưa đủ điểm cần xác nhận. Không dùng khung không có phụ đề thật để lấy mẫu khóa dòng.')
             self.statusBar().showMessage('Đọc thử xong. Bỏ tích chữ trong cảnh nếu có, rồi bấm Đọc cả video.')

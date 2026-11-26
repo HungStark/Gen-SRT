@@ -1,5 +1,6 @@
 from dataclasses import asdict
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 import cv2
@@ -31,6 +32,44 @@ class StabilityTests(unittest.TestCase):
     def test_long_gap_or_another_caption_prevents_automatic_merge(self):
         self.assertEqual(len(coalesce_equal_cues([Cue(0, 1, TEXT), Cue(1.2, 2, TEXT)])), 2)
         self.assertEqual(len(coalesce_equal_cues([Cue(0, 1, TEXT), Cue(1, 1.1, 'Another caption'), Cue(1.1, 2, TEXT)])), 3)
+
+    def test_centered_subtitles_keep_full_lines_in_an_offset_crop(self):
+        engine = OcrEngine.__new__(OcrEngine)
+        frame = np.zeros((180, 1000, 3), dtype=np.uint8)
+        cfg = Settings((100, 10, 740, 140), centered_subtitles=True)
+        # The video center is x=400 in crop coordinates, while the crop center is x=370.
+        fragments = [((205, 20, 393, 40), '这是一句很长的', .99),
+                     ((399, 20, 595, 40), '居中字幕', .98),
+                     ((627, 20, 718, 40), '招牌', .99),
+                     ((391, 64, 409, 84), '好', .97),
+                     ((351, 64, 370, 84), '角', .99)]
+
+        def read(detections):
+            boxes = [[(left, top), (right, top), (right, bottom), (left, bottom)]
+                     for (left, top, right, bottom), _, _ in detections]
+            engine.engine = lambda *args, **kwargs: SimpleNamespace(
+                boxes=boxes, txts=[text for _, text, _ in detections], scores=[score for _, _, score in detections])
+            return engine.read(frame, cfg)
+
+        result = read(fragments)
+        self.assertEqual(result.text, '这是一句很长的居中字幕\n好')
+        self.assertEqual([line.box for line in result.lines if line.accepted], [(205, 20, 595, 40), (391, 64, 409, 84)])
+        self.assertEqual([line.text for line in result.lines if not line.accepted], ['招牌', '角'])
+        logo_only = read([fragments[2], (fragments[4][0], fragments[4][1], .35)])
+        self.assertEqual(logo_only.text, '')
+        self.assertFalse(logo_only.uncertain)
+        cfg.centered_subtitles = False
+        self.assertEqual(read([fragments[2]]).text, '招牌')
+
+    def test_centered_subtitles_pick_one_cluster_per_row_by_distance(self):
+        engine = OcrEngine.__new__(OcrEngine)
+        boxes = [[(395, 20), (401, 20), (401, 38), (395, 38)],
+                 [(402, 25), (408, 25), (408, 33), (402, 33)]]
+        engine.engine = lambda *args, **kwargs: SimpleNamespace(boxes=boxes, txts=['好', '景'], scores=[.96, .99])
+        frame = np.zeros((140, 1000, 3), dtype=np.uint8)
+        result = engine.read(frame, Settings((100, 0, 740, 140), centered_subtitles=True))
+        self.assertEqual(result.text, '好')
+        self.assertEqual([line.accepted for line in result.lines], [True, False])
 
     def test_spaces_linebreaks_and_punctuation_do_not_fragment_same_text(self):
         cues = coalesce_equal_cues([Cue(0, 1, 'Hello, world!'), Cue(1, 2, 'Hello\nworld')])
@@ -77,7 +116,6 @@ class StabilityTests(unittest.TestCase):
         engine = OcrEngine.__new__(OcrEngine)
         def box(left, right):
             return [[left, 50], [right, 50], [right, 80], [left, 80]]
-        from types import SimpleNamespace
         engine.engine = lambda *args, **kwargs: SimpleNamespace(boxes=[box(20, 600), box(900, 990)], txts=[TEXT, '隆质餐'], scores=[.99, .95])
         engine.read_english = lambda patch: (TEXT, .99)
         observation = engine.read(np.zeros((130, 1000, 3), dtype=np.uint8), Settings((0, 0, 1000, 130), 'en'))
