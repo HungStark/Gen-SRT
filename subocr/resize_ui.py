@@ -33,6 +33,7 @@ class ResizeWorker(QThread):
 class ResizeVideoDialog(QDialog):
     worker_type = ResizeWorker
     operation_name = 'chuyển kích thước'
+    requires_size = True
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -48,6 +49,7 @@ class ResizeVideoDialog(QDialog):
         self.hint = hint
         layout.addWidget(hint)
         size_row = QHBoxLayout()
+        self.size_row = size_row
         self.preset = QComboBox()
         self.preset.addItem('Full HD · 1920 × 1080', (1920, 1080))
         self.preset.addItem('HD · 1280 × 720', (1280, 720))
@@ -160,21 +162,25 @@ class ResizeVideoDialog(QDialog):
         if not self.paths or not self.destination.text().strip():
             QMessageBox.information(self, 'Chọn video và thư mục', f'Chọn các video và thư mục lưu trước khi {self.operation_name}.')
             return
-        try:
-            validate_size(self.width_input.value(), self.height_input.value())
-        except ValueError as error:
-            QMessageBox.information(self, 'Kích thước không hợp lệ', str(error))
-            return
+        if self.requires_size:
+            try:
+                validate_size(self.width_input.value(), self.height_input.value())
+            except ValueError as error:
+                QMessageBox.information(self, 'Kích thước không hợp lệ', str(error))
+                return
         self.set_busy(True)
         self.open_button.setEnabled(False)
         self.progress_bar.setValue(0)
-        self.worker = self.worker_type(list(self.paths), self.destination.text().strip(),
-                                       self.width_input.value(), self.height_input.value())
+        self.worker = self.create_worker()
         self.worker.progress.connect(self.show_progress)
         self.worker.done.connect(self.finished_resize)
         self.worker.failed.connect(self.status.setText)
         self.worker.finished.connect(self.worker_finished)
         self.worker.start()
+
+    def create_worker(self):
+        return self.worker_type(list(self.paths), self.destination.text().strip(),
+                                self.width_input.value(), self.height_input.value())
 
     def show_progress(self, done, total, message):
         self.progress_bar.setRange(0, total)

@@ -18,7 +18,7 @@ application = QApplication([])
 application.setPalette(QPalette(QColor('#252525')))
 configure_app(application)
 window = MainWindow()
-assert window.resize_video_action.isEnabled() and window.join_video_action.isEnabled()
+assert window.single_join_video_action.isEnabled() and window.join_video_action.isEnabled()
 with tempfile.TemporaryDirectory(dir=root / 'test_artifacts') as temporary:
     directory = Path(temporary)
     paths = [directory / '10.mp4', directory / '2.mp4', directory / '1.mp4']

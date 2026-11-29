@@ -10,13 +10,13 @@ Môi trường đã được cài trong thư mục dự án. Bấm đúp **`star
 
 Khi cần cài lại, cài [uv](https://docs.astral.sh/uv/getting-started/installation/), rồi chạy `setup.bat`. Python 3.12, thư viện và mô hình được tải vào thư mục dự án. Cần mạng lúc cài; sau đó OCR chạy cục bộ. Nếu di chuyển thư mục sang đường dẫn khác, hãy tạo lại môi trường bằng setup.
 
-## Đưa nhiều video về cùng kích thước
+## Ghép nhanh các phần thành một video dài
 
-Mở **Công cụ → Đưa video về cùng kích thước…**, chọn nhiều video, đặt chiều rộng/cao (mặc định **1920 × 1080**) và chọn nơi lưu, rồi bấm **Chuyển kích thước**. Có sẵn các kích thước 1920×1080, 1280×720 và 1080×1920; có thể nhập kích thước tùy chỉnh bằng số chẵn. Mỗi video được xuất riêng thành MP4, giữ âm thanh, thời lượng và tệp gốc. Có tiến trình và nút Dừng.
+Mở **Công cụ → Ghép nhanh thành một video dài…**, chọn các phần cùng kích thước và thông số hình/tiếng, chọn thư mục lưu rồi bấm **Ghép thành một video**. App tự xếp tên theo số: `phan1.mp4`, `phan2.mp4`, …, `phan10.mp4`, kể cả khi chọn tệp theo thứ tự khác. Có tiến trình và nút Dừng.
 
-Hình được phóng/thu theo cùng một tỉ lệ sao cho **cả hai chiều đều lớn hơn hoặc bằng kích thước đích**, rồi **cắt giữa để bỏ phần dư**. Không thêm viền hay kéo méo hình. Ví dụ đích 1920×1080: video 2520×1080 giữ kích thước rồi cắt 300 pixel mỗi bên; video 1620×720 phóng thành 2430×1080 rồi cắt 255 pixel mỗi bên. Nội dung ở rìa, kể cả chữ phụ đề, có thể bị cắt; tăng độ phân giải không khôi phục chi tiết đã thiếu trong video nguồn.
+Tất cả phần được ghép trực tiếp thành **một video dài**, **không giới hạn 20 phút**, không mã hóa lại, không đổi kích thước hoặc tốc độ khung hình. Cùng kích thước là điều kiện cần; codec, cấu hình mã hóa, thông số thời gian và âm thanh cũng phải tương thích. Nếu chưa phù hợp, app báo rõ và không tự chuyển sang mã hóa chậm.
 
-Kết quả nằm trong thư mục mới `Video_<rộng>x<cao>_<thời gian>_<mã>/`, giữ tên gốc và đổi đuôi thành `.mp4`; tên trùng được thêm số. Tệp `ket_qua_chuyen_kich_thuoc.json` ghi các video đã xử lý, `resize.log` ghi lỗi nếu có. FFmpeg đi kèm bản Windows, không cần cài riêng.
+Kết quả nằm trong thư mục mới `Ghep_nhanh_<thời gian>_<mã>/`, gồm `video_ghep.mp4`, `ket_qua_ghep_nhanh.json` ghi thứ tự/tệp nguồn và `join.log`. Các tệp nguồn được giữ nguyên; hủy hoặc lỗi không xuất tệp đang làm dở. Công cụ này thay mục **Đưa video về cùng kích thước**. FFmpeg đi kèm bản Windows, không cần cài riêng. Công cụ ghép từng phần tối đa 20 phút bên dưới vẫn hoạt động.
 
 ## Ghép video theo thứ tự, tối đa 20 phút/phần
 

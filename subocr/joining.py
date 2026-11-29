@@ -145,6 +145,74 @@ def _normalize(source, info, staged, width, height, cancel, log, on_time, *, cop
     return probe_video(staged)
 
 
+def join_single_video(paths, parent, cancel=None, progress=lambda *args: None):
+    """Stream-copy compatible inputs into one output, without a duration limit."""
+    cancel = cancel if cancel is not None else threading.Event()
+    check_cancel(cancel)
+    ordered = ordered_paths(paths)
+    if len(ordered) < 2:
+        raise ValueError('Chọn ít nhất hai video để ghép thành một video dài.')
+    metadata, profiles = [], []
+    for index, path in enumerate(ordered):
+        check_cancel(cancel)
+        progress(int(100 * index / len(ordered)), 1000, f'Kiểm tra {index+1}/{len(ordered)}: {path.name}')
+        info = probe_video(path)
+        if not math.isfinite(info['duration']) or info['duration'] <= 0:
+            raise ValueError(f'{path.name}: không xác định được thời lượng video.')
+        metadata.append(info)
+        profiles.append(stream_profile(path))
+    width, height = metadata[0]['width'], metadata[0]['height']
+    for path, info in zip(ordered[1:], metadata[1:]):
+        if (info['width'], info['height']) != (width, height):
+            raise ValueError(f'{path.name} có kích thước {info["width"]}×{info["height"]}, '
+                             f'khác {ordered[0].name} ({width}×{height}). Ghép nhanh cần các video cùng kích thước.')
+    strategy = joining_strategy(profiles, width, height)
+    if not strategy['fast']:
+        detail = ('Thông số hình (codec, tốc độ khung hình, hướng xoay hoặc cấu hình mã hóa) khác nhau.'
+                  if not strategy['copy_video'] else 'Thông số hoặc số luồng âm thanh khác nhau.'
+                  if not strategy['copy_audio'] else 'Loại hoặc thứ tự các luồng dữ liệu khác nhau.')
+        raise ValueError(detail + ' Chỉ cùng kích thước chưa đủ để ghép nhanh. '
+                         'Hãy chọn các phần được tạo cùng cấu hình. Tính năng này không tự mã hóa lại.')
+    check_cancel(cancel)
+    parent = Path(parent).resolve()
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix='Ghep_nhanh_' + datetime.now().strftime('%Y%m%d_%H%M%S') + '_', dir=parent))
+    expected = math.fsum(info['duration'] for info in metadata)
+    report = dict(method='stream_copy', max_seconds=None, inputs=[str(path) for path in ordered],
+                  expected_duration=expected, videos=[], complete=False)
+    log = folder / 'join.log'
+    log.write_text('SubLens: ghép nhanh thành một video dài, không mã hóa lại, không giới hạn 20 phút.\n', encoding='utf-8')
+    try:
+        with tempfile.TemporaryDirectory(prefix='.working_', dir=folder) as temporary:
+            work = Path(temporary)
+            staged = work / 'video_ghep.mp4'
+            last_progress = 100
+
+            def show_time(seconds):
+                nonlocal last_progress
+                check_cancel(cancel)
+                last_progress = max(last_progress, 100 + int(899 * min(1., seconds / expected)))
+                progress(last_progress, 1000, 'Đang ghép nhanh thành một video dài…')
+
+            progress(100, 1000, 'Đang ghép nhanh thành một video dài…')
+            info = _concat(ordered, staged, work, log, cancel, show_time)
+            if ((info['width'], info['height']) != (width, height)
+                    or not math.isfinite(info['duration'])
+                    or abs(info['duration']-expected) > max(.25, len(ordered)*.1)):
+                raise ValueError('Thông số hoặc thời lượng sau ghép không khớp video nguồn. '
+                                 'Kết quả chưa được xuất; xem join.log trong thư mục kết quả.')
+            check_cancel(cancel)
+            target = folder / staged.name
+            staged.replace(target)
+            outputs = [dict(file=target.name, sources=report['inputs'], method='stream_copy',
+                            kept_original=False, output=info)]
+            report.update(videos=outputs, complete=True)
+            progress(1000, 1000, f'Đã tạo {target.name}')
+            return folder, outputs
+    finally:
+        (folder / 'ket_qua_ghep_nhanh.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+
+
 def join_videos(paths, parent, width=1920, height=1080, cancel=None,
                 progress=lambda *args: None, *, max_seconds=MAX_SECONDS):
     validate_size(width, height)

@@ -16,7 +16,7 @@ root = Path(__file__).resolve().parents[1]
 application = QApplication([])
 configure_app(application)
 window = MainWindow()
-assert window.resize_video_action.isEnabled() and window.join_video_action.isEnabled()
+assert window.single_join_video_action.isEnabled() and window.join_video_action.isEnabled()
 with tempfile.TemporaryDirectory(dir=root / 'test_artifacts') as directory:
     dialog = ResizeVideoDialog(window)
     dialog.show()

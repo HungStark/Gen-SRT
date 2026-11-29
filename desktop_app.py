@@ -188,11 +188,6 @@ def self_test(report_path):
         review_dialog.reject()
         window.review_candidates = []
         report['verification_numeric_action'] = True
-        from subocr.resizing import resize_videos
-        resized_folder, resized = resize_videos([video], report_path.parent, 640, 360)
-        if len(resized) != 1 or (resized[0]['output']['width'], resized[0]['output']['height']) != (640, 360):
-            raise AssertionError('Bundled FFmpeg resize failed')
-        report['resized_video'] = str(resized_folder / resized[0]['file'])
         from subocr.joining import join_videos, plan_parts
         from subocr.join_ui import JoinVideoDialog
         if plan_parts([600, 600, 1201, 200, 300]) != [[0, 1], [2], [3, 4]]:
@@ -224,6 +219,22 @@ def self_test(report_path):
             raise AssertionError('Bundled fast joining unexpectedly encoded video')
         report['join_fast_copy'] = True
         report['join_selective_streams'] = True
+        from subocr.joining import join_single_video
+        from subocr.single_join_ui import SingleJoinVideoDialog
+        single_folder, single_parts = join_single_video([fast_source, joined_folder / joined[0]['file']], report_path.parent)
+        if len(single_parts) != 1 or single_parts[0]['method'] != 'stream_copy':
+            raise AssertionError('Bundled unlimited single-video joining failed')
+        if hasattr(window, 'resize_video_action') or not window.single_join_video_action.isEnabled():
+            raise AssertionError('Bundled replacement menu failed')
+        single_dialog = SingleJoinVideoDialog(window)
+        single_dialog.show()
+        application.processEvents()
+        if single_dialog.width_input.isVisible() or single_dialog.height_input.isVisible():
+            raise AssertionError('Single-video fast join should retain original dimensions')
+        single_dialog.grab().save(str(report_path.with_name('single_join.png')))
+        single_dialog.reject()
+        report['single_join_unlimited'] = True
+        report['single_joined_video'] = str(single_folder / single_parts[0]['file'])
         window.close()
         report.update(ok=True, english=english, chinese=chinese, cues=len(cues),
                       dictionary_words=len(english_frequencies()), colab_bundle=str(folder),
