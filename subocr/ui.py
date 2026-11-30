@@ -937,18 +937,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, 'Không xuất được gói Colab', str(error))
             return
         mode_hint = (f'Gói dùng lại cho các video {w} × {h}, cùng vùng sub/ngôn ngữ/bộ lọc. '
-                     'Sau khi tải kết quả, quay lại ô 3 chọn video tiếp theo.\n' if reusable else '')
+                     'Chọn danh sách ở ô 3 rồi chạy ô 4 để quét và tải từng kết quả.\n' if reusable else '')
         self.log.setPlainText(f'Gói Colab: {folder}\n' + mode_hint +
                               'Mở SubLens_Colab.ipynb trên colab.research.google.com, chọn runtime GPU.\n'
-                              f'Chạy các ô, tải sublens_colab_{Path(self.video_path).stem}.zip và chọn video gốc (từ Drive hoặc tải lên).\n'
-                              'Ô 5 tải ZIP kết quả; mở video đã quét rồi chọn Colab GPU → Nhập kết quả Colab để mở ZIP hoặc JSON.')
+                              f'Tải sublens_colab_{Path(self.video_path).stem}.zip ở ô 2 và chọn video từ Drive hoặc tải lên.\n'
+                              'Khi quét một video, tải ZIP ở ô 5. Mở video đã quét rồi chọn Colab GPU → Nhập kết quả Colab để mở ZIP hoặc JSON.')
         self.statusBar().showMessage(f'Đã xuất gói Colab: {folder}')
         QMessageBox.information(self, 'Đã xuất gói Colab',
                                 f'Đã lưu tại:\n{folder}\n\n' + mode_hint +
                                 '1. Mở colab.research.google.com → Upload notebook → SubLens_Colab.ipynb.\n'
                                 '2. Chọn Runtime → Change runtime type → GPU, chạy các ô theo thứ tự.\n'
-                                f'3. Tải sublens_colab_{Path(self.video_path).stem}.zip và chọn video gốc theo hướng dẫn trong notebook.\n'
-                                '4. Nhập tên video ở ô 2; ô 4 lưu Drive theo tên đó. Ô 5 tải ZIP gồm JSON và SRT; mở video đã quét rồi nhập ZIP hoặc JSON về app.\n\n'
+                                f'3. Tải sublens_colab_{Path(self.video_path).stem}.zip ở ô 2 và chọn video theo hướng dẫn trong notebook.\n'
+                                '4. Ô 4 lưu kết quả nếu bật lưu Drive. Khi quét một video, tải ZIP ở ô 5. Mở video đã quét rồi nhập ZIP hoặc JSON về app.\n\n'
                                 'Gói không chứa video. Khi dùng Colab, video sẽ được xử lý trên máy chủ Google.')
 
     def import_colab(self):

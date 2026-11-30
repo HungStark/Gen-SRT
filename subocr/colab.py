@@ -216,10 +216,12 @@ def export_bundle(parent, video_path, cfg, width, height, duration, reusable=Fal
             '2. Chọn T4 GPU hoặc CPU trong Runtime > Change runtime type, chọn cùng thiết bị ở ô 0 rồi chạy lần lượt các ô.\n'
             f'3. Khi được hỏi, tải {archive_name} lên. Video gốc tải riêng hoặc chọn từ Google Drive.\n'
             + (f'Gói dùng lại: chọn bất kỳ video {width} × {height} có cùng vùng sub/ngôn ngữ/bộ lọc.\n'
-               'Sau mỗi video, tải kết quả ở ô 5 rồi quay lại ô 3 chọn video tiếp theo; không cần tải lại gói.\n'
+               'Chọn nhiều tệp hoặc nhập các đường dẫn Drive cách nhau bằng dấu | ở ô 3.\n'
+               'Ô 4 quét lần lượt, gửi ZIP của từng video và gửi sublens_video_loi.txt nếu có lỗi.\n'
+               'Bật redownload_batch ở ô 5 để tải lại toàn bộ trong một ZIP.\n'
                if reusable else f'Video gốc: {video_path.name}\n') +
-            '4. Nhập tên video ở ô 2. Ô 4 lưu kết quả vào MyDrive/SubLens/<tên video> nếu bật lưu Drive.\n'
-            '5. Ô 5 tải ZIP gồm JSON và SRT; mở đúng video trong app, chọn Colab GPU > Nhập kết quả rồi chọn ZIP hoặc JSON.\n'
+            '4. Có thể đặt tên kết quả cho một video ở ô 2. Ô 4 lưu kết quả vào MyDrive/SubLens nếu bật lưu Drive.\n'
+            '5. Khi quét một video, ô 5 tải ZIP gồm JSON và SRT. Mở đúng video trong app, chọn Colab GPU > Nhập kết quả rồi chọn ZIP hoặc JSON.\n'
             'Gói không chứa video. Video sẽ được xử lý trên máy chủ Google khi bạn tải/chọn nó.\n'
             'Giữ notebook mở khi chạy. Colab có thể ngắt phiên; lưu kết quả về Drive nếu cần.\n',
             encoding='utf-8-sig')

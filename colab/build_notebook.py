@@ -20,9 +20,10 @@ cells = [
     Đây là luồng riêng với app Windows: chọn vùng trong app → xuất gói → quét ở đây → nhập kết quả về app.
     Trong app chọn **Colab GPU → 1. Xuất gói chạy Colab** để lấy `sublens_colab_<tênvideo>.zip`.
     Để dùng chung gói cho nhiều video, chọn **Colab GPU → Xuất gói dùng cho nhiều video…**.
-    Nhập tên video ở ô 2 để đặt tên thư mục kết quả trên Drive và gói tải về.
     Các video phải cùng kích thước khung hình, vị trí sub, ngôn ngữ và bộ lọc.
-    Xử lý lần lượt từng video: tải kết quả ở ô 5, rồi chạy lại **ô 3 → 4 → 5** cho video tiếp theo.
+    Chọn danh sách ở **ô 3**, rồi chạy **ô 4** để quét và gửi ZIP về máy cho từng video.
+    Nếu có lỗi, ô 4 gửi thêm tệp `sublens_video_loi.txt` khi chạy hết danh sách.
+    Với một video, chạy **ô 3 → 4 → 5** để quét rồi tải kết quả như thường.
 
     Trong **Runtime → Change runtime type**, chọn **T4 GPU** hoặc **CPU**, rồi chọn thiết bị tương ứng ở **ô 0**.
     Chạy các ô từ trên xuống. Nếu đổi thiết bị ở ô 0, chạy lại ô 1 để cài môi trường tương ứng.
@@ -132,7 +133,7 @@ cells = [
     print('Đã cài xong. Chạy ô 2 để tải gói nếu chưa tải.')
     '''),
     code('''
-    # @title 2. Nhập tên video và tải gói .zip xuất từ app
+    # @title 2. Tải gói .zip xuất từ app và đặt tên kết quả nếu cần
     video_name = "" # @param {type:"string"}
 
     from google.colab import files
@@ -156,7 +157,8 @@ cells = [
         return name
 
     job = cfg = video = output = None
-    result_folder_name = clean_result_name(video_name)
+    video_queue = []
+    result_folder_name = clean_result_name(video_name) if video_name.strip() else None
     if not globals().get('OCR_PYTHON'):
         raise RuntimeError('Chạy thành công ô 1 trước.')
     uploaded = files.upload()
@@ -183,13 +185,14 @@ cells = [
     run_logged([OCR_PYTHON, '-u', '-c',
                 "from subocr.colab import read_json, validate_job; validate_job(read_json('job.json'))"],
                cwd=str(workspace), env=OCR_ENV)
-    job = json.loads((workspace / 'job.json').read_text(encoding='utf-8-sig'))
-    cfg = SimpleNamespace(**job['settings'])
-    if job.get('ocr') != 'PP-OCRv6':
+    loaded_job = json.loads((workspace / 'job.json').read_text(encoding='utf-8-sig'))
+    cfg = SimpleNamespace(**loaded_job['settings'])
+    if loaded_job.get('ocr') != 'PP-OCRv6':
         raise ValueError('Xuất lại gói PP-OCRv6 từ app mới.')
     expected_models = {f'models/PP-OCRv6_{task}_{cfg.model_size}.onnx' for task in ('det', 'rec')}
     if set(names) != required | expected_models:
         raise ValueError('Gói thiếu model PP-OCRv6 đã chọn. Xuất lại từ app mới.')
+    job = loaded_job
     print('Model: PP-OCRv6', cfg.model_size)
     print('Ngưỡng sáng trước OCR:', getattr(cfg, 'brightness_min', None))
     print('Ưu tiên phụ đề căn giữa:', 'bật' if getattr(cfg, 'centered_subtitles', False) else 'tắt')
@@ -203,80 +206,99 @@ cells = [
     else:
         print('Video gốc:', job['video']['name'])
     print('Ngôn ngữ:', cfg.language, '· vùng:', cfg.roi)
-    print('Tên thư mục kết quả:', result_folder_name)
+    if result_folder_name:
+        print('Tên kết quả khi chạy một video:', result_folder_name)
     print('Gói đã sẵn sàng. Chọn nguồn video trong ô 3.')
     ''', form=True),
     markdown('''
     ## Chọn video
-    Với video lớn, nên dùng Google Drive: tải video gốc lên Drive, chọn **Google Drive** ở ô dưới
-    và điền đường dẫn, ví dụ `/content/drive/MyDrive/video/example.mp4`.
-    Với video nhỏ có thể chọn **Tải lên**.
+    - **Google Drive** phù hợp với video lớn. Điền các đường dẫn vào `drive_video_path`,
+      ngăn cách bằng dấu `|`, ví dụ `/content/drive/MyDrive/video/tap1.mp4 | /content/drive/MyDrive/video/tap2.mp4`.
+      Notebook quét theo thứ tự đường dẫn đã nhập.
+    - **Tải lên** cho phép chọn nhiều video nhỏ trong cùng một lần mở hộp thoại.
+
     Với **gói cho một video**, dùng đúng tệp gốc, chưa cắt/chuyển mã; tên có thể khác.
-    Với **gói dùng cho nhiều video**, chọn bất kỳ video cùng kích thước và cùng bố cục sub.
-    Mỗi kết quả vẫn được gắn với đúng video đã quét để nhập lại app.
-    Khi đổi video trong gói dùng lại, điền tên kết quả mới ở ô 3; để trống sẽ dùng tên đã nhập ở ô 2.
+    Với **gói dùng cho nhiều video**, chọn các video cùng kích thước và cùng bố cục sub.
+    Tên mỗi ZIP trong danh sách lấy từ tên video, có thêm số nếu trùng.
+    Khi chọn một video, có thể đặt tên riêng ở ô 3 hoặc ô 2. Để trống sẽ dùng tên tệp video.
+    Trình duyệt có thể yêu cầu cho phép tải nhiều tệp. Có thể bật `redownload_batch` ở ô 5
+    để tải lại toàn bộ kết quả và báo cáo lỗi trong một ZIP.
     '''),
     code('''
-    # @title 3. Chọn video cần quét (chạy lại ô này cho video tiếp theo)
+    # @title 3. Chọn một video hoặc danh sách video
     video_source = "Google Drive" # @param ["Google Drive", "Tải lên"]
     drive_video_path = "/content/drive/MyDrive/video/example.mp4" # @param {type:"string"}
     result_name_for_this_video = "" # @param {type:"string"}
     copy_to_local = True # @param {type:"boolean"}
 
     import shutil
+
+    def prepare_video(source, copy_folder=None):
+        if not source.is_file():
+            raise ValueError('Không tìm thấy tệp video.')
+        run_logged([OCR_PYTHON, '-u', '-c',
+                    "import sys; from subocr.colab import read_json, verify_video; verify_video(read_json('job.json'), sys.argv[1])",
+                    str(source)], cwd=str(workspace), env=OCR_ENV)
+        if copy_folder is None:
+            return source
+        # Sequential decoding from the local disk avoids repeated Drive reads.
+        if shutil.disk_usage(workspace).free < source.stat().st_size + 256 * 1024 * 1024:
+            raise ValueError('Không đủ dung lượng tạm. Tắt copy_to_local hoặc chọn video nhỏ hơn.')
+        local_video = copy_folder / source.name
+        shutil.copyfile(source, local_video)
+        return local_video
+
     video = output = None
-    if not globals().get('OCR_PYTHON'):
-        raise RuntimeError('Chạy thành công ô 1 trước.')
-    result_folder_name = clean_result_name(result_name_for_this_video.strip() or video_name)
+    video_queue = []
+    batch_finished = False
+    if not globals().get('OCR_PYTHON') or not globals().get('job'):
+        raise RuntimeError('Chạy thành công ô 1 và ô 2 trước.')
+    copy_from_drive = video_source == 'Google Drive' and copy_to_local
     if video_source == 'Google Drive':
         from google.colab import drive
         drive.mount('/content/drive')
-        video = Path(drive_video_path.strip())
+        paths = [Path(item.strip()) for item in drive_video_path.split('|') if item.strip()]
     else:
-        uploaded = files.upload()
-        if len(uploaded) != 1:
-            raise ValueError('Chỉ chọn một video gốc.')
-        video = Path(next(iter(uploaded))).resolve()
+        upload_folder = Path(tempfile.mkdtemp(prefix='uploads_', dir=workspace))
+        uploaded = files.upload(target_dir=str(upload_folder))
+        paths = [Path(filename) for filename in uploaded]
         del uploaded
-    if not video.is_file():
-        raise ValueError('Không tìm thấy video. Kiểm tra đường dẫn ở trên.')
-    run_logged([OCR_PYTHON, '-u', '-c',
-                "import sys; from subocr.colab import read_json, verify_video; verify_video(read_json('job.json'), sys.argv[1])",
-                str(video)], cwd=str(workspace), env=OCR_ENV)
-    if video_source == 'Google Drive' and copy_to_local:
-        # Sequential decoding from the local disk avoids repeated Drive reads.
-        if shutil.disk_usage(workspace).free < video.stat().st_size + 256 * 1024 * 1024:
-            raise ValueError('Không đủ dung lượng tạm. Tắt copy_to_local hoặc chọn video nhỏ hơn.')
-        local_video = Path(tempfile.mkdtemp(prefix='video_', dir=workspace)) / video.name
-        shutil.copyfile(video, local_video)
-        video = local_video
-    print('Video sẵn sàng:', video)
+    if not paths:
+        raise ValueError('Chọn ít nhất một video.')
+    if len(paths) > 1:
+        if not job.get('reusable', False):
+            raise ValueError('Để chọn danh sách, xuất gói dùng cho nhiều video rồi tải gói đó ở ô 2.')
+        video_queue = paths
+        print(f'Đã chọn {len(video_queue)} video. Chạy ô 4 để quét và tải lần lượt.')
+        for index, source in enumerate(video_queue, start=1):
+            print(f'{index}. {source.name}')
+    else:
+        source = paths[0]
+        result_folder_name = clean_result_name(result_name_for_this_video.strip() or video_name.strip() or source.name)
+        copy_folder = Path(tempfile.mkdtemp(prefix='video_', dir=workspace)) if copy_from_drive else None
+        video = prepare_video(source, copy_folder)
+        print('Video sẵn sàng:', video)
     ''' , form=True),
     code('''
-    # @title 4. Quét OCR
+    # @title 4. Quét OCR và tự tải kết quả khi chạy danh sách
     save_results_to_drive = True # @param {type:"boolean"}
 
-    # A new output directory for every run prevents an older result being downloaded after an error.
-    output = None
-    if not globals().get('OCR_PYTHON'):
-        raise RuntimeError('Chạy thành công ô 1 trước.')
-    if globals().get('video') is None or not video.is_file():
-        raise RuntimeError('Chọn video ở ô 3 trước.')
-    if not globals().get('result_folder_name'):
-        raise RuntimeError('Nhập tên video ở ô 2 rồi chọn video ở ô 3 trước.')
-    run_root = Path(tempfile.mkdtemp(prefix='result_', dir=workspace))
-    run_output = run_root / result_folder_name
-    run_output.mkdir()
-    command = [OCR_PYTHON, '-u', str(workspace / 'colab/run_job.py'),
-               '--job', str(workspace / 'job.json'), '--video', str(video), '--output', str(run_output)]
-    if OCR_DEVICE == 'CPU':
-        command.append('--cpu')
-    print(f'Đang quét OCR bằng {OCR_DEVICE}.')
-    run_logged(command, log_path=run_output / 'ocr.log', env=OCR_ENV)
-    output = run_output
-    if save_results_to_drive:
+    def scan_video(video, result_name):
+        run_root = Path(tempfile.mkdtemp(prefix='result_', dir=workspace))
+        run_output = run_root / result_name
+        run_output.mkdir()
+        command = [OCR_PYTHON, '-u', str(workspace / 'colab/run_job.py'),
+                   '--job', str(workspace / 'job.json'), '--video', str(video), '--output', str(run_output)]
+        if OCR_DEVICE == 'CPU':
+            command.append('--cpu')
+        print(f'Đang quét OCR bằng {OCR_DEVICE}.')
+        run_logged(command, log_path=run_output / 'ocr.log', env=OCR_ENV)
+        return run_output
+
+    def save_to_drive(output):
         from google.colab import drive
-        drive.mount('/content/drive')
+        if not Path('/content/drive/MyDrive').is_dir():
+            drive.mount('/content/drive')
         drive_root = Path('/content/drive/MyDrive/SubLens')
         drive_root.mkdir(parents=True, exist_ok=True)
         destination = drive_root / output.name
@@ -291,33 +313,121 @@ cells = [
         for source in output.iterdir():
             shutil.copyfile(source, destination / source.name)
         print('Đã lưu kết quả lên Drive:', destination)
-    print('Quét xong. Chạy ô 5 để tải kết quả về máy.')
+
+    def write_download_zip(output):
+        if output is None or not (output / 'result.sublens.json').is_file():
+            raise RuntimeError('Chưa có kết quả. Chạy thành công ô 4 trước.')
+        result_json = output / 'result.sublens.json'
+        completed = json.loads(result_json.read_text(encoding='utf-8-sig'))
+        result_srt = output / ('result.' + completed['job']['settings']['language'] + '.srt')
+        if not result_srt.is_file():
+            raise RuntimeError('Thiếu tệp SRT của lượt quét này. Kiểm tra log ô 4 trước khi tải.')
+        download_zip = output.parent / (output.name + '.zip')
+        with zipfile.ZipFile(download_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
+            sources = [result_json, result_srt]
+            if (output / 'can_kiem_tra.csv').is_file():
+                sources.append(output / 'can_kiem_tra.csv')
+            for source in sources:
+                archive.write(source, arcname=output.name + '/' + source.name)
+        return download_zip
+
+    def run_video_queue(queue):
+        downloads, failures, used_names = [], [], set()
+        for index, source in enumerate(queue, start=1):
+            label = f'[{index}/{len(queue)}] {source.name}'
+            print(f'\\n{label}', flush=True)
+            try:
+                base_name = clean_result_name(source.name)
+            except ValueError:
+                base_name = f'Video {index}'
+            result_name = base_name
+            sequence = 2
+            while result_name.casefold() in used_names:
+                suffix = f' ({sequence})'
+                result_name = base_name[:150 - len(suffix)] + suffix
+                sequence += 1
+            used_names.add(result_name.casefold())
+
+            issues = []
+            stage = 'Chuẩn bị video'
+            try:
+                with tempfile.TemporaryDirectory(prefix='video_', dir=workspace) as scratch:
+                    prepared = prepare_video(source, Path(scratch) if copy_from_drive else None)
+                    stage = 'Quét OCR'
+                    run_output = scan_video(prepared, result_name)
+                stage = 'Đóng gói kết quả'
+                download_zip = write_download_zip(run_output)
+                downloads.append(download_zip)
+                try:
+                    files.download(str(download_zip))
+                    print('Đã gửi yêu cầu tải:', download_zip.name)
+                except Exception as error:
+                    issues.append(f'Tải ZIP về máy: {error}')
+                if save_results_to_drive:
+                    stage = 'Lưu lên Drive'
+                    save_to_drive(run_output)
+            except Exception as error:
+                issues.append(f'{stage}: {error}')
+            if issues:
+                details = '\\n'.join(issues)
+                failures.append(f'{label}\\n{source}\\n{details}')
+                print(f'Lỗi: {details}', flush=True)
+        return downloads, failures
+
+    # A new output directory for every run prevents an older result being downloaded after an error.
+    output = None
+    batch_finished = False
+    if not globals().get('OCR_PYTHON'):
+        raise RuntimeError('Chạy thành công ô 1 trước.')
+    if globals().get('video_queue'):
+        batch_downloads, failures = run_video_queue(video_queue)
+        batch_error_report = None
+        summary = f'Đã chạy {len(video_queue)} video · có ZIP: {len(batch_downloads)} · gặp lỗi: {len(failures)}'
+        print(f'\\n{summary}')
+        if failures:
+            report_folder = Path(tempfile.mkdtemp(prefix='batch_', dir=workspace))
+            batch_error_report = report_folder / 'sublens_video_loi.txt'
+            batch_error_report.write_text(summary + '\\n\\n' + '\\n\\n'.join(failures) + '\\n', encoding='utf-8-sig')
+        batch_finished = True
+        if batch_error_report is not None:
+            try:
+                files.download(str(batch_error_report))
+            except Exception as error:
+                print(f'Không gửi được yêu cầu tải báo cáo: {error}. Bật redownload_batch ở ô 5 để tải lại.')
+    else:
+        if globals().get('video') is None or not video.is_file():
+            raise RuntimeError('Chọn video ở ô 3 trước.')
+        output = scan_video(video, result_folder_name)
+        if save_results_to_drive:
+            save_to_drive(output)
+        print('Quét xong. Chạy ô 5 để tải kết quả về máy.')
     ''' , form=True),
     code('''
-    # @title 5. Tải cả JSON và SRT về máy
-    if globals().get('output') is None or not (output / 'result.sublens.json').is_file():
-        raise RuntimeError('Chưa có kết quả. Chạy thành công ô 4 trước.')
-    import zipfile
-    result_json = output / 'result.sublens.json'
-    completed = json.loads(result_json.read_text(encoding='utf-8-sig'))
-    result_srt = output / ('result.' + completed['job']['settings']['language'] + '.srt')
-    if not result_srt.is_file():
-        raise RuntimeError('Thiếu tệp SRT của lượt quét này. Kiểm tra log ô 4 trước khi tải.')
-    download_zip = output.parent / (output.name + '.zip')
-    with zipfile.ZipFile(download_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
-        sources = [result_json, result_srt]
-        if (output / 'can_kiem_tra.csv').is_file():
-            sources.append(output / 'can_kiem_tra.csv')
-        for source in sources:
-            archive.write(source, arcname=output.name + '/' + source.name)
-    files.download(str(download_zip))
-    print('Đã tải cả JSON và SRT trong:', download_zip.name)
-    print('Giải nén, rồi trong app: mở video gốc → Colab GPU → 2. Nhập kết quả Colab → chọn result.sublens.json.')
-    print('Sau đó sửa chữ, thời gian, xóa/gộp, hoàn tác và xuất SRT như bình thường.')
-    print('Thư mục kết quả:', output)
-    if job.get('reusable', False):
-        print('Video tiếp theo: nhập tên kết quả mới ở ô 3, rồi chạy ô 3 → 4 → 5. Giữ nguyên gói ở ô 2.')
-    '''),
+    # @title 5. Tải JSON và SRT hoặc tải lại cả danh sách
+    redownload_batch = False # @param {type:"boolean"}
+
+    if globals().get('video_queue'):
+        if not globals().get('batch_finished'):
+            raise RuntimeError('Chạy hết danh sách ở ô 4 trước.')
+        if redownload_batch:
+            archive_folder = Path(tempfile.mkdtemp(prefix='batch_download_', dir=workspace))
+            archive_path = archive_folder / 'sublens_ket_qua_danh_sach.zip'
+            with zipfile.ZipFile(archive_path, 'w') as archive:
+                for result_zip in batch_downloads:
+                    archive.write(result_zip, arcname=result_zip.name)
+                if batch_error_report is not None:
+                    archive.write(batch_error_report, arcname=batch_error_report.name)
+            files.download(str(archive_path))
+        else:
+            print('Ô 4 đã gửi yêu cầu tải từng tệp. Bật redownload_batch để tải lại trong một ZIP.')
+    else:
+        if globals().get('output') is None:
+            raise RuntimeError('Chưa có kết quả. Chạy thành công ô 4 trước.')
+        download_zip = write_download_zip(output)
+        files.download(str(download_zip))
+        print('Đã gửi yêu cầu tải JSON và SRT trong:', download_zip.name)
+    print('Trong app, mở video gốc → Colab GPU → 2. Nhập kết quả Colab → chọn ZIP của video đó hoặc result.sublens.json.')
+    ''', form=True),
 ]
 
 notebook = {'cells': cells,

@@ -14,6 +14,7 @@ from types import SimpleNamespace, ModuleType
 import unittest
 from unittest.mock import patch
 import textwrap
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +32,15 @@ class ColabNotebookTests(unittest.TestCase):
         namespace = {'deque': deque, 'Path': Path, 'subprocess': subprocess}
         exec(compile(ast.Module(body=[function], type_ignores=[]), '<notebook logger>', 'exec'), namespace)
         self.run_logged = namespace['run_logged']
+
+    def exec_cell(self, index, namespace, **params):
+        tree = ast.parse(self.cells[index])
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id in params:
+                        node.value = ast.copy_location(ast.Constant(params[target.id]), node.value)
+        exec(compile(tree, f'<notebook step {index}>', 'exec'), namespace)
 
     def test_stdout_stderr_and_original_error_are_visible_and_saved(self):
         stream = io.StringIO()
@@ -115,40 +125,41 @@ class ColabNotebookTests(unittest.TestCase):
         runner.write_text("import sys\nprint('ModuleNotFoundError: rapidocr', file=sys.stderr)\nsys.exit(1)\n", encoding='utf-8')
         video = workspace / 'input.mp4'
         video.write_bytes(b'video')
+        commands = []
+
+        def logged(command, **kwargs):
+            commands.append(command)
+            self.run_logged(command, **kwargs)
+
         env = {'Path': Path, 'tempfile': tempfile, 'workspace': workspace, 'video': video,
                'OCR_PYTHON': sys.executable, 'OCR_ENV': dict(os.environ), 'OCR_DEVICE': 'CPU',
-               'sys': SimpleNamespace(executable='wrong-kernel-python'), 'run_logged': self.run_logged,
+               'sys': SimpleNamespace(executable='wrong-kernel-python'), 'run_logged': logged,
                'result_folder_name': 'Phim tập 01',
                'output': self.root / 'old-result'}
-        tree = ast.parse(self.cells[4])
-        for node in tree.body:
-            if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'save_results_to_drive' for t in node.targets):
-                node.value = ast.Constant(False)
-        ast.fix_missing_locations(tree)
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, 'rapidocr'):
-            exec(compile(tree, '<notebook step4>', 'exec'), env)
+            self.exec_cell(4, env, save_results_to_drive=False)
         self.assertIsNone(env['output'])
-        self.assertEqual(env['command'][0], sys.executable)
-        self.assertIn('--cpu', env['command'])
-        self.assertIn('rapidocr', (env['run_output'] / 'ocr.log').read_text())
+        command = commands[0]
+        self.assertEqual(command[0], sys.executable)
+        self.assertIn('--cpu', command)
+        failed_output = Path(command[command.index('--output') + 1])
+        self.assertIn('rapidocr', (failed_output / 'ocr.log').read_text())
         # A later successful retry gets a separate output directory and streams its log too.
-        failed_output = env['run_output']
         runner.write_text("import sys,json\nfrom pathlib import Path\np=Path(sys.argv[sys.argv.index('--output')+1])\n(p/'result.sublens.json').write_text(json.dumps({'job':{'settings':{'language':'en'}}}))\n(p/'result.en.srt').write_text('subtitle content')\nprint('OCR finished')\n", encoding='utf-8')
         with contextlib.redirect_stdout(io.StringIO()) as stream:
-            exec(compile(tree, '<notebook step4>', 'exec'), env)
+            self.exec_cell(4, env, save_results_to_drive=False)
         self.assertNotEqual(env['output'], failed_output)
         self.assertTrue((env['output'] / 'result.sublens.json').is_file())
         self.assertEqual(env['output'].name, 'Phim tập 01')
         self.assertIn('OCR finished', stream.getvalue())
         # Download one archive containing both original files under the chosen folder.
         downloaded = []
-        env.update(json=json, files=SimpleNamespace(download=downloaded.append), job={'reusable': False},
+        env.update(json=json, zipfile=zipfile, files=SimpleNamespace(download=downloaded.append), job={'reusable': False},
                    cfg=SimpleNamespace(language='zh'))
         with contextlib.redirect_stdout(io.StringIO()):
             exec(compile(self.cells[5], '<notebook step5>', 'exec'), env)
         self.assertEqual(len(downloaded), 1)
         self.assertEqual(Path(downloaded[0]).name, 'Phim tập 01.zip')
-        import zipfile
         with zipfile.ZipFile(downloaded[0]) as archive:
             self.assertEqual(set(archive.namelist()), {'Phim tập 01/result.sublens.json', 'Phim tập 01/result.en.srt'})
             self.assertEqual(archive.read('Phim tập 01/result.en.srt'), b'subtitle content')
@@ -157,12 +168,15 @@ class ColabNotebookTests(unittest.TestCase):
             exec(compile(self.cells[5], '<notebook step5>', 'exec'), env)
         self.assertEqual(len(downloaded), 1)
 
-    def test_result_names_accept_unicode_and_block_path_components(self):
+    def result_name_cleaner(self):
         tree = ast.parse(self.cells[2])
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'clean_result_name')
         env = {'Path': Path}
         exec(compile(ast.Module(body=[function], type_ignores=[]), '<result name>', 'exec'), env)
-        clean = env['clean_result_name']
+        return env['clean_result_name']
+
+    def test_result_names_accept_unicode_and_block_path_components(self):
+        clean = self.result_name_cleaner()
         self.assertEqual(clean('  Phim tập 01.mp4  '), 'Phim tập 01')
         self.assertEqual(clean('Episode 1.2'), 'Episode 1.2')
         for bad in ('', '  ', '..', '../escape.mp4', 'folder/video', 'folder\\video', 'C:video',
@@ -195,13 +209,107 @@ class ColabNotebookTests(unittest.TestCase):
         with patch.dict(sys.modules, {'google': google, 'google.colab': colab}), \
                 contextlib.redirect_stdout(io.StringIO()):
             exec(compile(source, '<step4 Drive>', 'exec'), env)
-            first = env['destination']
-            self.assertEqual(first, drive_root / 'Phim tập 01')
+            first = drive_root / 'Phim tập 01'
             (first / 'result.en.srt').write_text('keep existing')
             exec(compile(source, '<step4 Drive retry>', 'exec'), env)
-        self.assertEqual(env['destination'], drive_root / 'Phim tập 01 (2)')
         self.assertEqual((first / 'result.en.srt').read_text(), 'keep existing')
-        self.assertEqual((env['destination'] / 'result.en.srt').read_text(), 'srt')
+        self.assertEqual((drive_root / 'Phim tập 01 (2)/result.en.srt').read_text(), 'srt')
+
+    def test_drive_queue_downloads_each_video_in_order_and_reports_failures(self):
+        workspace = self.root / 'workspace'
+        workspace.mkdir()
+        paths = [self.root / name for name in
+                 ('Phim.mp4', 'thiếu.mp4', 'lỗi OCR.mp4', 'lỗi xuất.mp4', 'folder/PHIM.mkv')]
+        paths[-1].parent.mkdir()
+        for path in (paths[0], *paths[2:]):
+            path.write_text(path.name, encoding='utf-8')
+
+        events, requested_downloads, temporary_videos = [], [], []
+
+        def logged(command, **kwargs):
+            if '-c' in command:
+                events.append(('verify', Path(command[-1]).name))
+                return
+            video = Path(command[command.index('--video') + 1])
+            output = Path(command[command.index('--output') + 1])
+            temporary_videos.append(video)
+            self.assertEqual(video.read_text(encoding='utf-8'), video.name)
+            self.assertIn('--cpu', command)
+            events.append(('scan', video.name))
+            if video.name == 'lỗi OCR.mp4':
+                raise RuntimeError('Video không giải mã được')
+            (output / 'result.sublens.json').write_text(
+                json.dumps({'job': {'settings': {'language': 'en'}}}), encoding='utf-8')
+            if video.name != 'lỗi xuất.mp4':
+                (output / 'result.en.srt').write_text(video.name, encoding='utf-8')
+                (output / 'can_kiem_tra.csv').write_text('review', encoding='utf-8')
+
+        def download(filename):
+            path = Path(filename)
+            requested_downloads.append(path)
+            events.append(('download', path.name))
+
+        google = ModuleType('google')
+        colab = ModuleType('google.colab')
+        colab.drive = SimpleNamespace(mount=lambda _: None)
+        google.colab = colab
+        env = {'Path': Path, 'tempfile': tempfile, 'workspace': workspace,
+               'OCR_PYTHON': sys.executable, 'OCR_ENV': {}, 'OCR_DEVICE': 'CPU', 'run_logged': logged,
+               'clean_result_name': self.result_name_cleaner(), 'video_name': '',
+               'job': {'reusable': True}, 'json': json, 'zipfile': zipfile,
+               'files': SimpleNamespace(download=download)}
+        with patch.dict(sys.modules, {'google': google, 'google.colab': colab}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.exec_cell(3, env, drive_video_path=' | '.join(map(str, paths)))
+            self.assertEqual(env['video_queue'], paths)
+            self.assertEqual(events, [])
+            self.exec_cell(4, env, save_results_to_drive=False)
+            self.exec_cell(5, env)
+        self.assertEqual(events, [
+            ('verify', 'Phim.mp4'), ('scan', 'Phim.mp4'), ('download', 'Phim.zip'),
+            ('verify', 'lỗi OCR.mp4'), ('scan', 'lỗi OCR.mp4'),
+            ('verify', 'lỗi xuất.mp4'), ('scan', 'lỗi xuất.mp4'),
+            ('verify', 'PHIM.mkv'), ('scan', 'PHIM.mkv'), ('download', 'PHIM (2).zip'),
+            ('download', 'sublens_video_loi.txt'),
+        ])
+        self.assertTrue(all(path not in paths and not path.exists() for path in temporary_videos))
+        self.assertTrue(all(path.exists() for path in (paths[0], *paths[2:])))
+        result, second_result, report = requested_downloads
+        with zipfile.ZipFile(result) as archive:
+            self.assertEqual(set(archive.namelist()),
+                             {'Phim/result.sublens.json', 'Phim/result.en.srt', 'Phim/can_kiem_tra.csv'})
+            self.assertEqual(archive.read('Phim/result.en.srt').decode(), 'Phim.mp4')
+        with zipfile.ZipFile(second_result) as archive:
+            self.assertEqual(archive.read('PHIM (2)/result.en.srt').decode(), 'PHIM.mkv')
+        details = report.read_text(encoding='utf-8-sig')
+        for expected in ('thiếu.mp4', 'Không tìm thấy', 'lỗi OCR.mp4', 'Video không giải mã',
+                         'lỗi xuất.mp4', 'Thiếu tệp SRT'):
+            self.assertIn(expected, details)
+        self.assertNotIn('Phim.mp4', details)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.exec_cell(5, env, redownload_batch=True)
+        with zipfile.ZipFile(requested_downloads[-1]) as archive:
+            self.assertEqual(archive.namelist(), ['Phim.zip', 'PHIM (2).zip', 'sublens_video_loi.txt'])
+            self.assertEqual(archive.read(report.name), report.read_bytes())
+
+    def test_upload_accepts_multiple_files_with_a_reusable_bundle(self):
+        def upload(target_dir):
+            names = [Path(target_dir) / name for name in ('tap1.mp4', 'tap2.mp4')]
+            for name in names:
+                name.write_bytes(b'video')
+            return {str(name): b'video' for name in names}
+
+        env = {'Path': Path, 'tempfile': tempfile, 'workspace': self.root,
+               'OCR_PYTHON': sys.executable, 'job': {'reusable': True},
+               'files': SimpleNamespace(upload=upload)}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.exec_cell(3, env, video_source='Tải lên')
+        self.assertEqual([path.name for path in env['video_queue']], ['tap1.mp4', 'tap2.mp4'])
+        self.assertFalse(env['copy_from_drive'])
+        env['job']['reusable'] = False
+        with self.assertRaisesRegex(ValueError, 'gói dùng cho nhiều video'):
+            self.exec_cell(3, env, video_source='Tải lên')
+        self.assertEqual(env['video_queue'], [])
 
 
 if __name__ == '__main__':
