@@ -235,6 +235,30 @@ def self_test(report_path):
         single_dialog.reject()
         report['single_join_unlimited'] = True
         report['single_joined_video'] = str(single_folder / single_parts[0]['file'])
+        import subprocess
+        from subocr.resizing import ffmpeg_executable
+        from subocr.transcoding import convert_h265
+        from subocr.transcode_ui import TranscodeVideoDialog
+        hevc_source = report_path.parent / 'sample_hevc.mp4'
+        subprocess.run([ffmpeg_executable(), '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                        '-i', str(video), '-map', '0:v:0', '-an', '-c:v', 'libx265', '-preset', 'ultrafast',
+                        '-x265-params', 'pools=1:frame-threads=1:log-level=error', str(hevc_source)],
+                       check=True, capture_output=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        converted_folder, converted = convert_h265([hevc_source], report_path.parent)
+        if (len(converted) != 1 or converted[0]['output']['codec'] != 'h264'
+                or (converted[0]['output']['width'], converted[0]['output']['height']) != (960, 200)):
+            raise AssertionError('Bundled H.265 to H.264 conversion failed')
+        if not window.transcode_video_action.isEnabled():
+            raise AssertionError('Bundled H.265 conversion menu failed')
+        transcode_dialog = TranscodeVideoDialog(window)
+        transcode_dialog.show()
+        application.processEvents()
+        if transcode_dialog.width_input.isVisible() or transcode_dialog.preset.currentData() != 'mp4':
+            raise AssertionError('Bundled conversion format controls failed')
+        transcode_dialog.grab().save(str(report_path.with_name('h265_h264.png')))
+        transcode_dialog.reject()
+        report['h265_to_h264'] = True
+        report['transcoded_video'] = str(converted_folder / converted[0]['file'])
         window.close()
         report.update(ok=True, english=english, chinese=chinese, cues=len(cues),
                       dictionary_words=len(english_frequencies()), colab_bundle=str(folder),

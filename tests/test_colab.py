@@ -18,6 +18,21 @@ from subocr.video import ScanStats
 
 
 class ColabTests(unittest.TestCase):
+    def test_retired_timeline_field_does_not_block_importing_saved_results(self):
+        job = copy.deepcopy(self.job)
+        job['settings']['roi_keyframes'] = [dict(start=0., roi=[10, 70, 300, 20], line_bands=[]),
+                                            dict(start=2., roi=[10, 0, 300, 20], line_bands=[])]
+        original = copy.deepcopy(job)
+        self.assertEqual(asdict(validate_job(job)), asdict(self.cfg))
+        self.assertEqual(job, original)
+        path = self.root/'old_result.sublens.json'
+        cues = [Cue(1., 2., 'Hello subtitle world.', .97)]
+        write_result(path, job, cues, ScanStats(), 'cpu')
+        cfg, restored, _, _ = load_result(path, self.video)
+        self.assertEqual(restored, cues)
+        self.assertEqual(cfg.roi, self.cfg.roi)
+        self.assertNotIn('roi_keyframes', asdict(cfg))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=ROOT / 'test_artifacts')
         self.addCleanup(self.temp.cleanup)

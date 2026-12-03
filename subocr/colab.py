@@ -107,6 +107,8 @@ def validate_job(data):
     if isinstance(raw, dict):
         raw = {'device': 'cpu', 'model_size': 'small', 'brightness_min': None,
                'verify_subtitles': True, 'subtitle_style': None, 'centered_subtitles': False, **raw}
+        # Read results saved by the retired feature using their common rectangle.
+        raw.pop('roi_keyframes', None)
     if not isinstance(raw, dict) or set(raw) != {f.name for f in fields(Settings)}:
         raise ValueError('Cấu hình OCR không hợp lệ.')
     if raw['device'] not in ('cpu', 'gpu') or raw['model_size'] not in ('tiny', 'small', 'medium'):

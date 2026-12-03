@@ -18,6 +18,14 @@ Tất cả phần được ghép trực tiếp thành **một video dài**, **kh
 
 Kết quả nằm trong thư mục mới `Ghep_nhanh_<thời gian>_<mã>/`, gồm `video_ghep.mp4`, `ket_qua_ghep_nhanh.json` ghi thứ tự/tệp nguồn và `join.log`. Các tệp nguồn được giữ nguyên; hủy hoặc lỗi không xuất tệp đang làm dở. Công cụ này thay mục **Đưa video về cùng kích thước**. FFmpeg đi kèm bản Windows, không cần cài riêng. Công cụ ghép từng phần tối đa 20 phút bên dưới vẫn hoạt động.
 
+## Chuyển video từ H.265 sang H.264
+
+Vào **Công cụ → Chuyển video từ H.265 sang H.264…**, chọn một hoặc nhiều video, chọn **MP4** hoặc **MKV**, chọn thư mục lưu rồi bấm **Chuyển sang H.264**. Công cụ giữ độ phân giải, hướng xoay và thời gian khung hình, kể cả video có tốc độ khung hình thay đổi. Tệp đã là H.264 hoặc codec khác được bỏ qua và ghi vào báo cáo; video nguồn không thay đổi.
+
+Hình được mã hóa bằng CPU qua libx264, chất lượng CRF 18, preset veryfast. Đây là chuyển codec nên phải mã hóa lại, thời gian phụ thuộc video và CPU, dung lượng có thể lớn hơn H.265. Đầu ra thông thường dùng màu 8-bit yuv420p; video có kích thước lẻ giữ nguyên số pixel và dùng yuv444p. H.265 10-bit SDR được chuyển về 8-bit; HDR PQ/HLG tự chuyển màu sang SDR BT.709 bằng [zscale và tonemap của FFmpeg](https://ffmpeg.org/ffmpeg-filters.html#tonemap).
+
+MP4 sao chép nguyên luồng âm thanh tương thích, các luồng khác chuyển sang AAC; phụ đề văn bản được chuyển sang mov_text khi cần. Chọn MKV để giữ nguyên các luồng âm thanh, phụ đề và tệp đính kèm. Nếu nguồn có phụ đề dạng ảnh, công cụ yêu cầu chọn MKV thay vì bỏ phụ đề khỏi MP4. Mỗi video xuất riêng trong thư mục mới `H265_sang_H264_<thời gian>_<mã>/`, tên `<tên gốc>_H264.mp4` hoặc `.mkv`; tên trùng thêm số. Báo cáo `ket_qua_chuyen_H264.json` ghi thông tin trước/sau, tệp bỏ qua và trạng thái hoàn thành; `convert.log` ghi xử lý/lỗi. Có nút Dừng: các video hoàn thành vẫn giữ, tệp đang làm dở không được xuất.
+
 ## Ghép video theo thứ tự, tối đa 20 phút/phần
 
 Vào **Công cụ → Ghép video theo thứ tự · tối đa 20 phút…**, chọn các video và thư mục lưu. App tự xếp theo số trong tên: `1.mp4`, `2.mp4`, …, `10.mp4`. Các video liên tiếp được ghép thành phần dài tối đa 20 phút; không cắt nhỏ từng video để lấp đầy phần. Ví dụ 8 + 9 + 7 phút tạo phần 17 phút rồi phần 7 phút. Video dài hơn 20 phút được xuất riêng và giữ nguyên bản; app tiếp tục ghép từ video kế tiếp.
