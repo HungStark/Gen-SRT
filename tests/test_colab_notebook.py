@@ -134,7 +134,7 @@ class ColabNotebookTests(unittest.TestCase):
         env = {'Path': Path, 'tempfile': tempfile, 'workspace': workspace, 'video': video,
                'OCR_PYTHON': sys.executable, 'OCR_ENV': dict(os.environ), 'OCR_DEVICE': 'CPU',
                'sys': SimpleNamespace(executable='wrong-kernel-python'), 'run_logged': logged,
-               'result_folder_name': 'Phim tập 01',
+               'result_folder_name': 'Phim tập 01', 'cfg': SimpleNamespace(language='en'),
                'output': self.root / 'old-result'}
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, 'rapidocr'):
             self.exec_cell(4, env, save_results_to_drive=False)
@@ -149,7 +149,7 @@ class ColabNotebookTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as stream:
             self.exec_cell(4, env, save_results_to_drive=False)
         self.assertNotEqual(env['output'], failed_output)
-        self.assertTrue((env['output'] / 'result.sublens.json').is_file())
+        self.assertTrue((env['output'] / 'Phim tập 01.sublens.json').is_file())
         self.assertEqual(env['output'].name, 'Phim tập 01')
         self.assertIn('OCR finished', stream.getvalue())
         # Download one archive containing both original files under the chosen folder.
@@ -161,23 +161,23 @@ class ColabNotebookTests(unittest.TestCase):
         self.assertEqual(len(downloaded), 1)
         self.assertEqual(Path(downloaded[0]).name, 'Phim tập 01.zip')
         with zipfile.ZipFile(downloaded[0]) as archive:
-            self.assertEqual(set(archive.namelist()), {'Phim tập 01/result.sublens.json', 'Phim tập 01/result.en.srt'})
-            self.assertEqual(archive.read('Phim tập 01/result.en.srt'), b'subtitle content')
-        (env['output'] / 'result.en.srt').unlink()
+            self.assertEqual(set(archive.namelist()), {'Phim tập 01/Phim tập 01.sublens.json', 'Phim tập 01/Phim tập 01.srt'})
+            self.assertEqual(archive.read('Phim tập 01/Phim tập 01.srt'), b'subtitle content')
+        (env['output'] / 'Phim tập 01.srt').unlink()
         with self.assertRaisesRegex(RuntimeError, 'SRT'):
             exec(compile(self.cells[5], '<notebook step5>', 'exec'), env)
         self.assertEqual(len(downloaded), 1)
 
     def result_name_cleaner(self):
-        tree = ast.parse(self.cells[2])
+        tree = ast.parse(self.cells[3])
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'clean_result_name')
-        env = {'Path': Path}
+        env = {}
         exec(compile(ast.Module(body=[function], type_ignores=[]), '<result name>', 'exec'), env)
         return env['clean_result_name']
 
     def test_result_names_accept_unicode_and_block_path_components(self):
         clean = self.result_name_cleaner()
-        self.assertEqual(clean('  Phim tập 01.mp4  '), 'Phim tập 01')
+        self.assertEqual(clean('  Phim tập 01  '), 'Phim tập 01')
         self.assertEqual(clean('Episode 1.2'), 'Episode 1.2')
         for bad in ('', '  ', '..', '../escape.mp4', 'folder/video', 'folder\\video', 'C:video',
                     'CON', 'NUL.txt', 'trailing.', 'a' * 151):
@@ -204,25 +204,26 @@ class ColabNotebookTests(unittest.TestCase):
 
         env = {'Path': Path, 'tempfile': tempfile, 'shutil': shutil, 'workspace': workspace, 'video': video,
                'OCR_PYTHON': sys.executable, 'OCR_ENV': {}, 'OCR_DEVICE': 'GPU', 'run_logged': fake_ocr,
-               'result_folder_name': 'Phim tập 01'}
+               'result_folder_name': 'Phim tập 01', 'cfg': SimpleNamespace(language='en')}
         source = self.cells[4].replace('/content/drive/MyDrive/SubLens', drive_root.as_posix())
         with patch.dict(sys.modules, {'google': google, 'google.colab': colab}), \
                 contextlib.redirect_stdout(io.StringIO()):
             exec(compile(source, '<step4 Drive>', 'exec'), env)
             first = drive_root / 'Phim tập 01'
-            (first / 'result.en.srt').write_text('keep existing')
+            (first / 'Phim tập 01.srt').write_text('keep existing')
             exec(compile(source, '<step4 Drive retry>', 'exec'), env)
-        self.assertEqual((first / 'result.en.srt').read_text(), 'keep existing')
-        self.assertEqual((drive_root / 'Phim tập 01 (2)/result.en.srt').read_text(), 'srt')
+        self.assertEqual((first / 'Phim tập 01.srt').read_text(), 'keep existing')
+        self.assertEqual((drive_root / 'Phim tập 01 (2)/Phim tập 01.srt').read_text(), 'srt')
 
     def test_drive_queue_downloads_each_video_in_order_and_reports_failures(self):
         workspace = self.root / 'workspace'
         workspace.mkdir()
         paths = [self.root / name for name in
-                 ('Phim.mp4', 'thiếu.mp4', 'lỗi OCR.mp4', 'lỗi xuất.mp4', 'folder/PHIM.mkv')]
-        paths[-1].parent.mkdir()
+                 ('Phim.mp4', 'thiếu.mp4', 'lỗi OCR.mp4', 'lỗi xuất.mp4', 'PHIM.mkv')]
         for path in (paths[0], *paths[2:]):
             path.write_text(path.name, encoding='utf-8')
+        (self.root / 'trùng.mp4').touch()
+        (self.root / 'trùng.mkv').touch()
 
         events, requested_downloads, temporary_videos = [], [], []
 
@@ -255,13 +256,13 @@ class ColabNotebookTests(unittest.TestCase):
         google.colab = colab
         env = {'Path': Path, 'tempfile': tempfile, 'workspace': workspace,
                'OCR_PYTHON': sys.executable, 'OCR_ENV': {}, 'OCR_DEVICE': 'CPU', 'run_logged': logged,
-               'clean_result_name': self.result_name_cleaner(), 'video_name': '',
-               'job': {'reusable': True}, 'json': json, 'zipfile': zipfile,
+               'cfg': SimpleNamespace(language='en'), 'job': {'reusable': True}, 'zipfile': zipfile,
                'files': SimpleNamespace(download=download)}
         with patch.dict(sys.modules, {'google': google, 'google.colab': colab}), \
                 contextlib.redirect_stdout(io.StringIO()):
-            self.exec_cell(3, env, drive_video_path=' | '.join(map(str, paths)))
-            self.assertEqual(env['video_queue'], paths)
+            self.exec_cell(3, env, drive_folder_path=str(self.root),
+                           episode_list=' Phim | thiếu.mp4 | lỗi OCR | lỗi xuất | trùng | PHIM.mkv ')
+            self.assertEqual([entry[0] for entry in env['video_queue']], [*paths[:4], self.root / 'trùng', paths[4]])
             self.assertEqual(events, [])
             self.exec_cell(4, env, save_results_to_drive=False)
             self.exec_cell(5, env)
@@ -277,13 +278,13 @@ class ColabNotebookTests(unittest.TestCase):
         result, second_result, report = requested_downloads
         with zipfile.ZipFile(result) as archive:
             self.assertEqual(set(archive.namelist()),
-                             {'Phim/result.sublens.json', 'Phim/result.en.srt', 'Phim/can_kiem_tra.csv'})
-            self.assertEqual(archive.read('Phim/result.en.srt').decode(), 'Phim.mp4')
+                             {'Phim/Phim.sublens.json', 'Phim/Phim.srt', 'Phim/can_kiem_tra.csv'})
+            self.assertEqual(archive.read('Phim/Phim.srt').decode(), 'Phim.mp4')
         with zipfile.ZipFile(second_result) as archive:
-            self.assertEqual(archive.read('PHIM (2)/result.en.srt').decode(), 'PHIM.mkv')
+            self.assertEqual(archive.read('PHIM (2)/PHIM (2).srt').decode(), 'PHIM.mkv')
         details = report.read_text(encoding='utf-8-sig')
         for expected in ('thiếu.mp4', 'Không tìm thấy', 'lỗi OCR.mp4', 'Video không giải mã',
-                         'lỗi xuất.mp4', 'Thiếu tệp SRT'):
+                         'lỗi xuất.mp4', 'Thiếu tệp SRT', 'trùng.mkv, trùng.mp4', 'nhập cả phần mở rộng'):
             self.assertIn(expected, details)
         self.assertNotIn('Phim.mp4', details)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -291,6 +292,41 @@ class ColabNotebookTests(unittest.TestCase):
         with zipfile.ZipFile(requested_downloads[-1]) as archive:
             self.assertEqual(archive.namelist(), ['Phim.zip', 'PHIM (2).zip', 'sublens_video_loi.txt'])
             self.assertEqual(archive.read(report.name), report.read_bytes())
+
+    def test_single_drive_episode_uses_the_entered_name(self):
+        episode = self.root / '1.MP4'
+        episode.touch()
+        (self.root / '10.mp4').touch()
+        mounts = []
+        google = ModuleType('google')
+        colab = ModuleType('google.colab')
+        colab.drive = SimpleNamespace(mount=mounts.append)
+        google.colab = colab
+
+        def colab_path(value):
+            self.assertEqual(value, '/content/drive/MyDrive/video/')
+            return self.root
+
+        env = {'Path': colab_path, 'workspace': self.root, 'OCR_PYTHON': sys.executable, 'OCR_ENV': {},
+               'run_logged': lambda *args, **kwargs: None, 'job': {'reusable': False}}
+        with patch.dict(sys.modules, {'google': google, 'google.colab': colab}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.exec_cell(3, env, drive_folder_path='content/drive/MyDrive/video/', episode_list='1', copy_to_local=False)
+        self.assertEqual(mounts, ['/content/drive'])
+        self.assertEqual(env['video'], episode)
+        self.assertEqual(env['result_folder_name'], '1')
+        self.assertEqual(env['video_queue'], [])
+
+    def test_single_upload_uses_the_filename(self):
+        video = self.root / 'Tập 01.mp4'
+        video.touch()
+        env = {'Path': Path, 'tempfile': tempfile, 'workspace': self.root, 'OCR_PYTHON': sys.executable,
+               'OCR_ENV': {}, 'run_logged': lambda *args, **kwargs: None, 'job': {'reusable': False},
+               'files': SimpleNamespace(upload=lambda **kwargs: {str(video): b''})}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.exec_cell(3, env, video_source='Tải lên')
+        self.assertEqual(env['video'], video)
+        self.assertEqual(env['result_folder_name'], 'Tập 01')
 
     def test_upload_accepts_multiple_files_with_a_reusable_bundle(self):
         def upload(target_dir):
@@ -304,7 +340,7 @@ class ColabNotebookTests(unittest.TestCase):
                'files': SimpleNamespace(upload=upload)}
         with contextlib.redirect_stdout(io.StringIO()):
             self.exec_cell(3, env, video_source='Tải lên')
-        self.assertEqual([path.name for path in env['video_queue']], ['tap1.mp4', 'tap2.mp4'])
+        self.assertEqual([path.name for path, _, _ in env['video_queue']], ['tap1.mp4', 'tap2.mp4'])
         self.assertFalse(env['copy_from_drive'])
         env['job']['reusable'] = False
         with self.assertRaisesRegex(ValueError, 'gói dùng cho nhiều video'):

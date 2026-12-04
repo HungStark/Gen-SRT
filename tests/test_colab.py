@@ -54,14 +54,15 @@ class ColabTests(unittest.TestCase):
         self.assertIn('colab/run_job.py', self.names)
         self.assertNotIn('subocr/ui.py', self.names)
         self.assertNotIn(self.video.name, self.names)
-        self.assertTrue((self.folder / 'SubLens_Colab.ipynb').is_file())
+        exported_notebook = self.folder / 'SubLens_Colab.ipynb'
+        self.assertEqual(exported_notebook.read_bytes(), (ROOT / 'colab/SubLens_Colab.ipynb').read_bytes())
         with zipfile.ZipFile(self.folder / 'sublens_colab_video.zip') as archive:
             for name in self.names:
                 self.assertFalse(Path(name).is_absolute())
                 self.assertNotIn('..', Path(name).parts)
                 if name.endswith('.py'):
                     compile(archive.read(name), name, 'exec')
-        notebook = read_json(self.folder / 'SubLens_Colab.ipynb')
+        notebook = read_json(exported_notebook)
         for i, cell in enumerate(notebook['cells']):
             if cell['cell_type'] == 'code':
                 compile(''.join(cell['source']), f'cell-{i}', 'exec')
@@ -240,8 +241,8 @@ class ColabTests(unittest.TestCase):
         self.assertEqual(load_result(path, second)[1][0].text, 'Second episode')
         download = self.root / 'Tên tự đặt.zip'
         with zipfile.ZipFile(download, 'w', zipfile.ZIP_DEFLATED) as archive:
-            archive.write(path, 'Tên tự đặt/result.sublens.json')
-            archive.writestr('Tên tự đặt/result.en.srt', 'subtitle')
+            archive.write(path, 'Tên tự đặt/Tên tự đặt.sublens.json')
+            archive.writestr('Tên tự đặt/Tên tự đặt.srt', 'subtitle')
         self.assertEqual(load_result(download, second)[1][0].text, 'Second episode')
         with self.assertRaisesRegex(ValueError, 'khớp'):
             load_result(path, sample)

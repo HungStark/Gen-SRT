@@ -133,9 +133,7 @@ cells = [
     print('Đã cài xong. Chạy ô 2 để tải gói nếu chưa tải.')
     '''),
     code('''
-    # @title 2. Tải gói .zip xuất từ app và đặt tên kết quả nếu cần
-    video_name = "" # @param {type:"string"}
-
+    # @title 2. Tải gói .zip xuất từ app
     from google.colab import files
     from pathlib import Path
     import json
@@ -143,22 +141,8 @@ cells = [
     import zipfile
     from types import SimpleNamespace
 
-    def clean_result_name(value):
-        name = value.strip()
-        invalid_characters = any(c in '<>:"/\\\\|?*' or ord(c) < 32 for c in name)
-        if Path(name).suffix.lower() in ('.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'):
-            name = Path(name).stem
-        if (not name or name in ('.', '..') or len(name) > 150 or name.endswith(('.', ' '))
-                or invalid_characters):
-            raise ValueError('Nhập tên video để đặt tên thư mục, tối đa 150 ký tự; không nhập đường dẫn hoặc ký tự < > : " / \\\\ | ? *.')
-        reserved = {'CON', 'PRN', 'AUX', 'NUL'} | {f'{prefix}{n}' for prefix in ('COM', 'LPT') for n in range(1, 10)}
-        if name.split('.')[0].upper() in reserved:
-            raise ValueError('Tên này được hệ thống dành riêng. Chọn tên video khác.')
-        return name
-
     job = cfg = video = output = None
     video_queue = []
-    result_folder_name = clean_result_name(video_name) if video_name.strip() else None
     if not globals().get('OCR_PYTHON'):
         raise RuntimeError('Chạy thành công ô 1 trước.')
     uploaded = files.upload()
@@ -206,32 +190,66 @@ cells = [
     else:
         print('Video gốc:', job['video']['name'])
     print('Ngôn ngữ:', cfg.language, '· vùng:', cfg.roi)
-    if result_folder_name:
-        print('Tên kết quả khi chạy một video:', result_folder_name)
     print('Gói đã sẵn sàng. Chọn nguồn video trong ô 3.')
     ''', form=True),
     markdown('''
     ## Chọn video
-    - **Google Drive** phù hợp với video lớn. Điền các đường dẫn vào `drive_video_path`,
-      ngăn cách bằng dấu `|`, ví dụ `/content/drive/MyDrive/video/tap1.mp4 | /content/drive/MyDrive/video/tap2.mp4`.
-      Notebook quét theo thứ tự đường dẫn đã nhập.
+    - **Google Drive**: nhập thư mục vào `drive_folder_path`, ví dụ `/content/drive/MyDrive/video/`.
+      Nhập các tên tập vào `episode_list`, cách nhau bằng dấu `|`, ví dụ `1 | 2 | 3` nếu các tệp là
+      `1.mp4`, `2.mkv`, `3.mp4`. Có thể gõ cả phần mở rộng để chọn đúng tệp khi có nhiều tệp cùng tên tập.
+      Notebook quét theo thứ tự đã nhập.
     - **Tải lên** cho phép chọn nhiều video nhỏ trong cùng một lần mở hộp thoại.
 
     Với **gói cho một video**, dùng đúng tệp gốc, chưa cắt/chuyển mã; tên có thể khác.
     Với **gói dùng cho nhiều video**, chọn các video cùng kích thước và cùng bố cục sub.
-    Tên mỗi ZIP trong danh sách lấy từ tên video, có thêm số nếu trùng.
-    Khi chọn một video, có thể đặt tên riêng ở ô 3 hoặc ô 2. Để trống sẽ dùng tên tệp video.
+    Tên tệp video được dùng cho ZIP, SRT, JSON và thư mục kết quả.
     Trình duyệt có thể yêu cầu cho phép tải nhiều tệp. Có thể bật `redownload_batch` ở ô 5
     để tải lại toàn bộ kết quả và báo cáo lỗi trong một ZIP.
     '''),
     code('''
     # @title 3. Chọn một video hoặc danh sách video
     video_source = "Google Drive" # @param ["Google Drive", "Tải lên"]
-    drive_video_path = "/content/drive/MyDrive/video/example.mp4" # @param {type:"string"}
-    result_name_for_this_video = "" # @param {type:"string"}
+    drive_folder_path = "/content/drive/MyDrive/video/" # @param {type:"string"}
+    episode_list = "1 | 2 | 3" # @param {type:"string"}
     copy_to_local = True # @param {type:"boolean"}
 
     import shutil
+
+    def clean_result_name(name):
+        name = name.strip()
+        invalid_characters = any(c in '<>:"/\\\\|?*' or ord(c) < 32 for c in name)
+        if (not name or name in ('.', '..') or len(name) > 150 or name.endswith(('.', ' '))
+                or invalid_characters):
+            raise ValueError('Tên video dùng để lưu kết quả cần dài tối đa 150 ký tự và không chứa < > : " / \\\\ | ? *.')
+        reserved = {'CON', 'PRN', 'AUX', 'NUL'} | {f'{prefix}{n}' for prefix in ('COM', 'LPT') for n in range(1, 10)}
+        if name.split('.')[0].upper() in reserved:
+            raise ValueError('Tên video này được hệ thống dành riêng. Hãy đổi tên tệp video.')
+        return name
+
+    def select_drive_episodes(folder, episodes):
+        if not folder.is_dir():
+            raise ValueError(f'Không tìm thấy thư mục video: {folder}')
+        video_extensions = {'.mp4', '.mkv', '.avi', '.mov', '.webm', '.m4v', '.ts'}
+        by_name, by_stem = {}, {}
+        for source in folder.iterdir():
+            if source.suffix.lower() in video_extensions and source.is_file():
+                by_name[source.name] = source
+                by_stem.setdefault(source.stem, []).append(source)
+
+        selection = []
+        for episode in episodes:
+            exact_file = by_name.get(episode)
+            matches = [exact_file] if exact_file else by_stem.get(episode, [])
+            if len(matches) == 1:
+                source = matches[0]
+                selection.append((source, clean_result_name(source.stem), None))
+            else:
+                error = 'Không tìm thấy tệp video.'
+                if matches:
+                    names = ', '.join(sorted(source.name for source in matches))
+                    error = f'Có nhiều tệp khớp: {names}. Hãy nhập cả phần mở rộng.'
+                selection.append((folder / episode, clean_result_name(episode), error))
+        return selection
 
     def prepare_video(source, copy_folder=None):
         if not source.is_file():
@@ -255,26 +273,34 @@ cells = [
         raise RuntimeError('Chạy thành công ô 1 và ô 2 trước.')
     copy_from_drive = video_source == 'Google Drive' and copy_to_local
     if video_source == 'Google Drive':
+        folder_text = drive_folder_path.strip()
+        episodes = [item.strip() for item in episode_list.split('|') if item.strip()]
+        if not folder_text or not episodes:
+            raise ValueError('Nhập thư mục video và ít nhất một tên tập ở ô 3.')
         from google.colab import drive
         drive.mount('/content/drive')
-        paths = [Path(item.strip()) for item in drive_video_path.split('|') if item.strip()]
+        if folder_text.startswith('content/'):
+            folder_text = '/' + folder_text
+        selection = select_drive_episodes(Path(folder_text), episodes)
     else:
         upload_folder = Path(tempfile.mkdtemp(prefix='uploads_', dir=workspace))
         uploaded = files.upload(target_dir=str(upload_folder))
-        paths = [Path(filename) for filename in uploaded]
+        selection = [(Path(filename), None, None) for filename in uploaded]
         del uploaded
-    if not paths:
+    if not selection:
         raise ValueError('Chọn ít nhất một video.')
-    if len(paths) > 1:
+    if len(selection) > 1:
         if not job.get('reusable', False):
             raise ValueError('Để chọn danh sách, xuất gói dùng cho nhiều video rồi tải gói đó ở ô 2.')
-        video_queue = paths
+        video_queue = selection
         print(f'Đã chọn {len(video_queue)} video. Chạy ô 4 để quét và tải lần lượt.')
-        for index, source in enumerate(video_queue, start=1):
-            print(f'{index}. {source.name}')
+        for index, (source, _, error) in enumerate(video_queue, start=1):
+            print(f'{index}. {source.name}' + (f' · {error}' if error else ''))
     else:
-        source = paths[0]
-        result_folder_name = clean_result_name(result_name_for_this_video.strip() or video_name.strip() or source.name)
+        source, episode_name, error = selection[0]
+        if error:
+            raise ValueError(f'{source.name}: {error}')
+        result_folder_name = episode_name or clean_result_name(source.stem)
         copy_folder = Path(tempfile.mkdtemp(prefix='video_', dir=workspace)) if copy_from_drive else None
         video = prepare_video(source, copy_folder)
         print('Video sẵn sàng:', video)
@@ -293,6 +319,11 @@ cells = [
             command.append('--cpu')
         print(f'Đang quét OCR bằng {OCR_DEVICE}.')
         run_logged(command, log_path=run_output / 'ocr.log', env=OCR_ENV)
+        for original, renamed in [('result.sublens.json', f'{result_name}.sublens.json'),
+                                  (f'result.{cfg.language}.srt', f'{result_name}.srt')]:
+            source = run_output / original
+            if original != renamed and source.is_file():
+                source.rename(run_output / renamed)
         return run_output
 
     def save_to_drive(output):
@@ -315,11 +346,12 @@ cells = [
         print('Đã lưu kết quả lên Drive:', destination)
 
     def write_download_zip(output):
-        if output is None or not (output / 'result.sublens.json').is_file():
+        if output is None:
             raise RuntimeError('Chưa có kết quả. Chạy thành công ô 4 trước.')
-        result_json = output / 'result.sublens.json'
-        completed = json.loads(result_json.read_text(encoding='utf-8-sig'))
-        result_srt = output / ('result.' + completed['job']['settings']['language'] + '.srt')
+        result_json = output / f'{output.name}.sublens.json'
+        if not result_json.is_file():
+            raise RuntimeError('Chưa có kết quả. Chạy thành công ô 4 trước.')
+        result_srt = output / f'{output.name}.srt'
         if not result_srt.is_file():
             raise RuntimeError('Thiếu tệp SRT của lượt quét này. Kiểm tra log ô 4 trước khi tải.')
         download_zip = output.parent / (output.name + '.zip')
@@ -333,11 +365,11 @@ cells = [
 
     def run_video_queue(queue):
         downloads, failures, used_names = [], [], set()
-        for index, source in enumerate(queue, start=1):
+        for index, (source, episode_name, error) in enumerate(queue, start=1):
             label = f'[{index}/{len(queue)}] {source.name}'
             print(f'\\n{label}', flush=True)
             try:
-                base_name = clean_result_name(source.name)
+                base_name = episode_name or clean_result_name(source.stem)
             except ValueError:
                 base_name = f'Video {index}'
             result_name = base_name
@@ -351,6 +383,8 @@ cells = [
             issues = []
             stage = 'Chuẩn bị video'
             try:
+                if error:
+                    raise ValueError(error)
                 with tempfile.TemporaryDirectory(prefix='video_', dir=workspace) as scratch:
                     prepared = prepare_video(source, Path(scratch) if copy_from_drive else None)
                     stage = 'Quét OCR'
@@ -426,7 +460,7 @@ cells = [
         download_zip = write_download_zip(output)
         files.download(str(download_zip))
         print('Đã gửi yêu cầu tải JSON và SRT trong:', download_zip.name)
-    print('Trong app, mở video gốc → Colab GPU → 2. Nhập kết quả Colab → chọn ZIP của video đó hoặc result.sublens.json.')
+    print('Trong app, mở video gốc → Colab GPU → 2. Nhập kết quả Colab → chọn ZIP của video đó hoặc tệp .sublens.json.')
     ''', form=True),
 ]
 

@@ -52,7 +52,7 @@ def read_result_data(path):
                        if not info.is_dir() and info.filename.lower().endswith('.sublens.json')]
             if not results:
                 if 'job.json' in archive.namelist():
-                    raise ValueError('Đây là gói dùng để chạy OCR. Chọn ZIP kết quả tải từ ô 5, hoặc tệp result.sublens.json bên trong.')
+                    raise ValueError('Đây là gói dùng để chạy OCR. Chọn ZIP kết quả từ Colab hoặc tệp .sublens.json bên trong.')
                 raise ValueError('ZIP không chứa tệp kết quả .sublens.json. Chọn ZIP tải từ ô 5 trên Colab.')
             if len(results) != 1:
                 raise ValueError('ZIP có nhiều tệp JSON kết quả. Giải nén và chọn JSON của video cần nhập.')
@@ -217,12 +217,13 @@ def export_bundle(parent, video_path, cfg, width, height, duration, reusable=Fal
             '1. Mở https://colab.research.google.com/ và tải notebook SubLens_Colab.ipynb lên.\n'
             '2. Chọn T4 GPU hoặc CPU trong Runtime > Change runtime type, chọn cùng thiết bị ở ô 0 rồi chạy lần lượt các ô.\n'
             f'3. Khi được hỏi, tải {archive_name} lên. Video gốc tải riêng hoặc chọn từ Google Drive.\n'
+            'Với Google Drive, nhập thư mục ở drive_folder_path và tên các tập ở episode_list (ví dụ 1 | 2 | 3) trong ô 3.\n'
+            'Nhập tên tệp có hoặc không có phần mở rộng. Notebook dùng tên từng tập để đặt tên kết quả.\n'
             + (f'Gói dùng lại: chọn bất kỳ video {width} × {height} có cùng vùng sub/ngôn ngữ/bộ lọc.\n'
-               'Chọn nhiều tệp hoặc nhập các đường dẫn Drive cách nhau bằng dấu | ở ô 3.\n'
                'Ô 4 quét lần lượt, gửi ZIP của từng video và gửi sublens_video_loi.txt nếu có lỗi.\n'
                'Bật redownload_batch ở ô 5 để tải lại toàn bộ trong một ZIP.\n'
                if reusable else f'Video gốc: {video_path.name}\n') +
-            '4. Có thể đặt tên kết quả cho một video ở ô 2. Ô 4 lưu kết quả vào MyDrive/SubLens nếu bật lưu Drive.\n'
+            '4. Ô 4 lưu kết quả vào MyDrive/SubLens nếu bật lưu Drive. Tên kết quả lấy từ tên tệp video.\n'
             '5. Khi quét một video, ô 5 tải ZIP gồm JSON và SRT. Mở đúng video trong app, chọn Colab GPU > Nhập kết quả rồi chọn ZIP hoặc JSON.\n'
             'Gói không chứa video. Video sẽ được xử lý trên máy chủ Google khi bạn tải/chọn nó.\n'
             'Giữ notebook mở khi chạy. Colab có thể ngắt phiên; lưu kết quả về Drive nếu cần.\n',
@@ -247,7 +248,7 @@ def write_result(path, job, cues, stats, device, review_candidates=None):
 
 def validate_result(data):
     if not isinstance(data, dict) or data.get('schema') != SCHEMA or data.get('kind') != 'sublens-colab-result':
-        raise ValueError('Chọn tệp result.sublens.json do notebook SubLens xuất ra.')
+        raise ValueError('Chọn tệp .sublens.json do notebook SubLens xuất ra.')
     cfg = validate_job(data.get('job'))
     if data['job'].get('reusable', False):
         raise ValueError('Kết quả chưa gắn với video đã quét. Chạy lại ô 4 để xuất kết quả riêng cho video.')
