@@ -42,6 +42,7 @@ def self_test(report_path):
         from subocr.review import english_frequencies
         import threading
         import zipfile
+        from time import monotonic, sleep
 
         application = QApplication([])
         app_module.configure_app(application)
@@ -104,6 +105,15 @@ def self_test(report_path):
         if len(cues) != 1 or 'Hello subtitle world' not in cues[0].text:
             raise AssertionError('Bundled video scan failed')
         window.open_video(video)
+        window.play_button.click()
+        deadline = monotonic() + 8
+        while window.canvas.playback_image.isNull() and monotonic() < deadline:
+            application.processEvents()
+            sleep(.02)
+        if window.canvas.playback_image.isNull():
+            raise AssertionError(f'Bundled video playback failed: {window.player.errorString()}')
+        window.play_button.click()
+        report['video_playback'] = True
         window.canvas.set_frame(noisy)
         window.canvas.roi = cfg.roi
         window.brightness_check.setChecked(True)

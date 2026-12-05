@@ -41,12 +41,24 @@ class Sample:
     duration: float = 0.
 
 
-def frames(path):
+def frames(path, *, seek_to=0.):
     """Use presentation timestamps; never infer VFR timestamps from frame index."""
     with av.open(str(path)) as container:
         stream = container.streams.video[0]
         stream.thread_type = 'AUTO'
         origin = None
+        if seek_to > 0:
+            first = next(container.decode(stream), None)
+            if first is None:
+                return
+            if first.time is None:
+                raise ValueError('Video thiếu timestamp. Hãy chuyển video sang MP4 trước.')
+            origin = float(first.time)
+            try:
+                container.seek(math.floor((origin + seek_to) / stream.time_base), stream=stream)
+            except av.FFmpegError:
+                yield from frames(path)
+                return
         last = -1.0
         for frame in container.decode(stream):
             if frame.time is None:
@@ -59,6 +71,27 @@ def frames(path):
             duration = float(frame.duration * frame.time_base) if frame.duration else 0
             last = time
             yield time, duration, frame.to_ndarray(format='bgr24')
+
+
+def frames_in_range(path, start, end, nominal, cancel):
+    previous = None
+    for time, duration, frame in frames(path, seek_to=start):
+        if cancel.is_set():
+            raise Cancelled()
+        if time < start:
+            previous = time, duration, frame
+            continue
+        if previous is not None and time > start:
+            yield start, min(time, end) - start, previous[2]
+        previous = None
+        if time >= end:
+            return
+        yield time, duration, frame
+    if previous is not None:
+        time, duration, frame = previous
+        duration = duration or nominal
+        if time + duration > start:
+            yield start, min(time + duration, end) - start, frame
 
 
 def equivalent(a: Observation, b: Observation, strict=True) -> bool:
@@ -141,7 +174,7 @@ class IntervalReader:
 
 
 def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
-            progress=lambda *args: None, stats: ScanStats | None = None, review_candidates=None):
+            progress=lambda *args: None, stats: ScanStats | None = None, review_candidates=None, *, time_range=None):
     stats = stats if stats is not None else ScanStats()
     started = perf_counter()
     if not math.isfinite(cfg.interval) or cfg.interval < 0:
@@ -162,6 +195,19 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
         if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > stream.width or y + h > stream.height:
             raise ValueError('Vùng OCR nằm ngoài khung hình. Hãy chọn lại vùng phụ đề.')
         subtitle_center_x = cfg.subtitle_center_x(stream.width)
+    if time_range is None:
+        end = math.inf
+        source = frames(path)
+    else:
+        start, end = time_range
+        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
+            raise ValueError('Chọn mốc bắt đầu và kết thúc hợp lệ trong video.')
+        if total > 0:
+            end = min(end, total)
+        if start >= end:
+            raise ValueError('Mốc bắt đầu đã nằm ngoài video.')
+        total = end
+        source = frames_in_range(path, start, end, nominal, cancel)
     adaptive = cfg.algorithm == 'adaptive' and cfg.interval > 0
     builder = CueBuilder(cfg.min_duration, strict=adaptive)
     # Only ROI images for the current interval stay in memory.
@@ -198,7 +244,7 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
             process(sample)
 
     try:
-        for time, duration, frame in frames(path):
+        for time, duration, frame in source:
             reader.check_cancel()
             stats.decoded_frames += 1
             last_time, last_duration = time, duration or nominal
@@ -208,7 +254,7 @@ def extract(path, cfg: Settings, engine: OcrEngine, cancel: threading.Event,
                 continue
             process(sample)
         flush_tail()
-        raw = builder.finish(last_time + last_duration)
+        raw = builder.finish(min(last_time + last_duration, end))
         result = coalesce_equal_cues(raw)
         stats.stabilized_reads = builder.stabilized_reads
         stats.merged_duplicates = len(raw) - len(result)

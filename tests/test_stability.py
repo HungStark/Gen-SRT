@@ -61,15 +61,34 @@ class StabilityTests(unittest.TestCase):
         cfg.centered_subtitles = False
         self.assertEqual(read([fragments[2]]).text, '招牌')
 
-    def test_centered_subtitles_pick_one_cluster_per_row_by_distance(self):
+    def test_centered_subtitles_keep_each_cluster_touching_or_crossing_the_axis(self):
         engine = OcrEngine.__new__(OcrEngine)
         boxes = [[(395, 20), (401, 20), (401, 38), (395, 38)],
-                 [(402, 25), (408, 25), (408, 33), (402, 33)]]
-        engine.engine = lambda *args, **kwargs: SimpleNamespace(boxes=boxes, txts=['好', '景'], scores=[.96, .99])
+                 [(400, 25), (408, 25), (408, 33), (400, 33)],
+                 [(430, 20), (450, 20), (450, 36), (430, 36)]]
+        engine.engine = lambda *args, **kwargs: SimpleNamespace(boxes=boxes, txts=['好', '景', '招牌'], scores=[.96, .99, .99])
         frame = np.zeros((140, 1000, 3), dtype=np.uint8)
         result = engine.read(frame, Settings((100, 0, 740, 140), centered_subtitles=True))
-        self.assertEqual(result.text, '好')
-        self.assertEqual([line.accepted for line in result.lines], [True, False])
+        self.assertEqual(result.text, '好\n景')
+        self.assertEqual([line.accepted for line in result.lines], [True, True, False])
+
+    def test_centered_subtitles_accept_an_asymmetric_box_crossing_the_video_axis(self):
+        engine = OcrEngine.__new__(OcrEngine)
+        frame = np.zeros((130, 894, 3), dtype=np.uint8)
+        # The video axis is x=96 in the crop, 23.5 px right of the subtitle box center.
+        engine.engine = lambda *args, **kwargs: SimpleNamespace(
+            boxes=[[(0, 14), (145, 14), (145, 68), (0, 68)],
+                   [(97, 80), (120, 80), (120, 96), (97, 96)]],
+            txts=['阿sir', '博美犬'], scores=[.87, 1.])
+        for width in (188, 400):
+            with self.subTest(width=width):
+                result = engine.read(frame, Settings((351, 0, width, 130), centered_subtitles=True))
+                self.assertEqual(result.text, '阿sir')
+                self.assertEqual(result.score, .87)
+                self.assertEqual([line.accepted for line in result.lines], [True, False])
+
+        touching_crop = Settings((351, 0, 96, 130), centered_subtitles=True)
+        self.assertEqual(touching_crop.subtitle_center_x(894), 96.)
 
     def test_spaces_linebreaks_and_punctuation_do_not_fragment_same_text(self):
         cues = coalesce_equal_cues([Cue(0, 1, 'Hello, world!'), Cue(1, 2, 'Hello\nworld')])

@@ -2,7 +2,7 @@ from dataclasses import asdict
 import unittest
 
 from subocr.core import Cue
-from subocr.editing import parse_time, cue_errors, consecutive_rows, merge_cues
+from subocr.editing import parse_time, cue_errors, consecutive_rows, merge_cues, missing_cues
 
 
 class EditingTests(unittest.TestCase):
@@ -43,6 +43,16 @@ class EditingTests(unittest.TestCase):
         errors = cue_errors([Cue(0, 2, 'a'), Cue(1.5, 3, 'b'), Cue(4, 3.5, ''), Cue(5, 6, 'ok')])
         self.assertEqual(set(errors), {0, 1, 2})
         self.assertEqual(cue_errors([Cue(0, 1, 'a'), Cue(1, 2, 'b')]), {})
+
+    def test_range_scan_fills_uncovered_time_without_modifying_or_duplicating_cues(self):
+        existing = [Cue(.3, .55, 'Edited', edited=True), Cue(1., 1.5, 'Kept subtitle')]
+        scanned = [Cue(.25, .9, 'Recovered'), Cue(.99, 1.6, 'Kept\nsubtitle')]
+        added = missing_cues(existing, scanned, .08)
+        self.assertEqual([(cue.start, cue.end, cue.text) for cue in added], [(.55, .9, 'Recovered')])
+        combined = sorted([*existing, *added], key=lambda cue: cue.start)
+        self.assertEqual(cue_errors(combined), {})
+        self.assertIs(combined[0], existing[0])
+        self.assertEqual(missing_cues(combined, scanned, .08), [])
 
 
 if __name__ == '__main__':

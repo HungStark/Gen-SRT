@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 import copy
 from dataclasses import asdict, replace
 import logging
@@ -9,18 +10,20 @@ import zipfile
 import uuid
 
 import cv2
-from PySide6.QtCore import Qt, QThread, Signal, QRectF, QSize, QEvent, QTimer
+import numpy as np
+from PySide6.QtCore import Qt, QThread, Signal, QRectF, QSize, QEvent, QTimer, QUrl, QItemSelectionModel
 from PySide6.QtGui import QColor, QImage, QPixmap, QPainter, QPen, QFontDatabase, QFont, QShortcut, QKeySequence, QPalette
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QFileDialog, QComboBox, QCheckBox, QDoubleSpinBox, QSpinBox, QSlider, QProgressBar,
     QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QSizePolicy,
     QPlainTextEdit, QGroupBox, QAbstractItemView, QListWidget, QListWidgetItem,
-    QSplitter, QDialog, QDialogButtonBox, QStyledItemDelegate, QMenu, QColorDialog,
+    QSplitter, QDialog, QDialogButtonBox, QStyledItemDelegate, QMenu, QColorDialog, QFormLayout, QLineEdit,
 )
 
 from .core import OcrEngine, Settings, write_srt, timestamp, prepare_ocr_image
-from .editing import parse_time, cue_errors, consecutive_rows, merge_cues
+from .editing import parse_time, cue_errors, consecutive_rows, merge_cues, missing_cues
 from .review import EnglishSpellChecker, ACCEPTED_WORDS_PATH, accepted_words, review_rows, confidence_label
 from .video import extract, Cancelled, ScanStats
 from .colab import (export_bundle, load_result, load_review_candidates, write_result, video_metadata, SCHEMA)
@@ -38,6 +41,7 @@ class VideoCanvas(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self.frame = self.roi = self.drag_start = None
+        self.playback_image = QImage()
         self.lines = []
 
     def sizeHint(self):
@@ -58,7 +62,21 @@ class VideoCanvas(QWidget):
 
     def set_frame(self, frame):
         self.frame, self.lines = frame, []
+        self.playback_image = QImage()
         self.update()
+
+    def set_playback_image(self, image):
+        if not image.isNull():
+            self.playback_image, self.lines = image, []
+            self.update()
+
+    def freeze_playback_frame(self):
+        image = self.playback_image.convertToFormat(QImage.Format_BGR888)
+        if image.isNull() or (image.height(), image.width()) != self.frame.shape[:2]:
+            return False
+        pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.bytesPerLine())
+        self.set_frame(pixels[:, :image.width() * 3].reshape(image.height(), image.width(), 3).copy())
+        return True
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -69,9 +87,10 @@ class VideoCanvas(QWidget):
             painter.drawText(self.rect().adjusted(20, 12, -20, -12), Qt.AlignCenter | Qt.TextWordWrap,
                              'Kéo thả video vào đây\nhoặc bấm để chọn video từ thiết bị')
             return
-        rgb = cv2.cvtColor(self.frame, cv2.COLOR_BGR2RGB)
-        h, w = rgb.shape[:2]
-        image = QImage(rgb.data, w, h, rgb.strides[0], QImage.Format_RGB888)
+        h, w = self.frame.shape[:2]
+        image = self.playback_image
+        if image.isNull():
+            image = QImage(self.frame.data, w, h, self.frame.strides[0], QImage.Format_BGR888)
         rect = self.display_rect()
         painter.drawImage(rect, image)
         sx, sy = rect.width() / w, rect.height() / h
@@ -189,14 +208,55 @@ class VideoViewport(QWidget):
         super().resizeEvent(event)
 
 
+class ScanRangeDialog(QDialog):
+    def __init__(self, start, end, duration, parent):
+        super().__init__(parent)
+        self.setWindowTitle('Đọc một đoạn video')
+        self.duration = duration
+        self.time_range = None
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.start_input = QLineEdit(timestamp(start))
+        self.end_input = QLineEdit(timestamp(end))
+        form.addRow('Bắt đầu', self.start_input)
+        form.addRow('Kết thúc', self.end_input)
+        layout.addLayout(form)
+        help_label = QLabel(f'Nhập số giây hoặc thời gian như trên. Video dài {timestamp(duration)}.')
+        help_label.setWordWrap(True)
+        layout.addWidget(help_label)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.hide()
+        layout.addWidget(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText('Đọc đoạn')
+        buttons.button(QDialogButtonBox.Cancel).setText('Hủy')
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def accept(self):
+        try:
+            start, end = parse_time(self.start_input.text()), parse_time(self.end_input.text())
+            if not 0 <= start < end <= round(self.duration, 3):
+                raise ValueError('Mốc kết thúc phải sau mốc bắt đầu và nằm trong video.')
+        except ValueError as error:
+            self.error.setText(str(error))
+            self.error.show()
+            return
+        self.time_range = start, min(end, self.duration)
+        super().accept()
+
+
 class Worker(QThread):
     done = Signal(object)
     failed = Signal(str)
     progress = Signal(float, float, int, str)
 
-    def __init__(self, mode, source, cfg, engine=None):
+    def __init__(self, mode, source, cfg, engine=None, *, time_range=None):
         super().__init__()
         self.mode, self.source, self.cfg, self.engine = mode, source, cfg, engine
+        self.time_range = time_range
         self.cancel, self.stats = threading.Event(), ScanStats()
         self.review_candidates = []
 
@@ -207,9 +267,12 @@ class Worker(QThread):
                 self.engine = OcrEngine(self.cfg.device, self.cfg.model_size)
             if self.cancel.is_set():
                 raise Cancelled()
-            result = self.engine.read(self.source, self.cfg) if self.mode == 'preview' else extract(
-                self.source, self.cfg, self.engine, self.cancel,
-                lambda *values: self.progress.emit(*values), stats=self.stats, review_candidates=self.review_candidates)
+            if self.mode == 'preview':
+                result = self.engine.read(self.source, self.cfg)
+            else:
+                scan_cfg = replace(self.cfg, interval=0.) if self.time_range is not None else self.cfg
+                result = extract(self.source, scan_cfg, self.engine, self.cancel, self.progress.emit,
+                                 stats=self.stats, review_candidates=self.review_candidates, time_range=self.time_range)
             self.done.emit((self.engine, result, self.mode))
         except Cancelled:
             self.failed.emit('Đã dừng lượt quét. Kết quả trước đó vẫn được giữ.')
@@ -319,6 +382,8 @@ class MainWindow(QMainWindow):
         self.transcode_video_action.triggered.connect(self.open_transcode_dialog)
         self.capture = self.video_path = self.engine = self.worker = None
         self.duration = self.current_time = 0.
+        self.clip_end = self.pending_play_position = self.followed_row = None
+        self.cue_positions = []
         self.preview_bands, self.preview_lines, self.cues, self.undo_stack = [], [], [], []
         self.selected_color = self.last_scan_stats = None
         self._ocr_settings = None
@@ -380,13 +445,37 @@ class MainWindow(QMainWindow):
         hint.setObjectName('muted')
         left.addWidget(hint)
         timeline = QHBoxLayout()
+        self.play_button = QPushButton('Phát')
+        self.play_button.setMinimumWidth(78)
+        self.play_button.setToolTip('Phát video và tự chọn phụ đề đang hiển thị')
+        self.play_button.clicked.connect(self.toggle_playback)
+        timeline.addWidget(self.play_button)
+        self.play_cue_button = QPushButton('Phát đoạn')
+        self.play_cue_button.setToolTip('Phát từ mốc bắt đầu tới mốc kết thúc của dòng SRT đang chọn')
+        self.play_cue_button.clicked.connect(self.play_selected_cue)
+        timeline.addWidget(self.play_cue_button)
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(0, 0)
         self.slider.valueChanged.connect(self.seek)
         timeline.addWidget(self.slider, 1)
         self.time_label = QLabel(timestamp(0))
         timeline.addWidget(self.time_label)
+        self.run_range_button = QPushButton('Đọc đoạn…')
+        self.run_range_button.setToolTip('Quét từng khung hình trong khoảng chọn và bổ sung phụ đề bị bỏ sót')
+        self.run_range_button.clicked.connect(self.run_range)
+        timeline.addWidget(self.run_range_button)
         left.addLayout(timeline)
+        self.player = QMediaPlayer(self)
+        self.audio_output = QAudioOutput(self)
+        self.video_sink = QVideoSink(self)
+        self.player.setAudioOutput(self.audio_output)
+        self.player.setVideoSink(self.video_sink)
+        self.player.seekableChanged.connect(self.start_pending_playback)
+        self.player.mediaStatusChanged.connect(self.start_pending_playback)
+        self.player.positionChanged.connect(self.playback_position_changed)
+        self.player.playbackStateChanged.connect(self.playback_state_changed)
+        self.player.errorOccurred.connect(self.playback_error)
+        self.video_sink.videoFrameChanged.connect(self.show_playback_frame)
         controls = QHBoxLayout()
         self.language = QComboBox()
         self.language.setObjectName('languageSelector')
@@ -504,6 +593,7 @@ class MainWindow(QMainWindow):
         self.undo_shortcut.activated.connect(self.undo)
         self.job_controls = [self.open_button, self.options_button, self.canvas, self.slider,
                              self.language, self.preview_button, self.run_button, self.colab_button,
+                             self.play_button, self.play_cue_button, self.run_range_button,
                              self.single_join_video_action, self.join_video_action, self.transcode_video_action, self.options_body]
         self.statusBar().showMessage('Quét 0,5 giây · chia đôi mốc đổi câu đến khoảng 0,1 giây')
         self.update_actions()
@@ -543,7 +633,7 @@ class MainWindow(QMainWindow):
         self.lock_line.setChecked(True)
         layout.addWidget(self.lock_line)
         self.centered_subtitles_check = QCheckBox('Ưu tiên phụ đề căn giữa')
-        self.centered_subtitles_check.setToolTip('Giữ cụm chữ gần trục giữa của video trên từng hàng. Vùng khoanh cần bao qua trục giữa.')
+        self.centered_subtitles_check.setToolTip('Giữ cụm có khung chữ chạm hoặc cắt qua trục dọc giữa video.')
         self.centered_subtitles_check.toggled.connect(self.invalidate_preview)
         layout.addWidget(self.centered_subtitles_check)
         row = QHBoxLayout()
@@ -659,6 +749,7 @@ class MainWindow(QMainWindow):
         outer.addWidget(buttons)
 
     def show_options(self):
+        self.pause_playback()
         self.update_filter_preview()
         self.options_dialog.exec()
 
@@ -748,6 +839,8 @@ class MainWindow(QMainWindow):
             capture.release()
             QMessageBox.warning(self, 'Không mở được video', 'Không đọc được tệp. Hãy thử MP4/H.264.')
             return
+        self.pause_playback()
+        self.player.stop()
         if self.capture:
             self.capture.release()
         self.capture, self.video_path = capture, str(Path(path).resolve())
@@ -763,6 +856,7 @@ class MainWindow(QMainWindow):
         self.slider.blockSignals(False)
         self.current_time = 0.
         self.time_label.setText(timestamp(0))
+        self.player.setSource(QUrl.fromLocalFile(self.video_path))
         h, w = frame.shape[:2]
         self.canvas.roi = (0, int(h * .75), w, h - int(h * .75))
         self.canvas.set_frame(frame)
@@ -779,15 +873,128 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.statusBar().showMessage(f'{w} × {h} · {self.duration:.1f} giây · chia để trị 0,5 giây')
 
-    def seek(self, milliseconds):
-        if self.capture:
+    def seek(self, milliseconds, follow=True):
+        if self.capture is None:
+            return
+        milliseconds = min(max(0, milliseconds), self.slider.maximum())
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.clip_end = None
+            self.player.setPosition(milliseconds)
+        else:
             self.capture.set(cv2.CAP_PROP_POS_MSEC, milliseconds)
             ok, frame = self.capture.read()
-            if ok:
-                self.canvas.set_frame(frame)
-                self.current_time = milliseconds / 1000
-                self.time_label.setText(timestamp(self.current_time))
-                self.update_filter_preview()
+            if not ok:
+                self.set_timeline_position(round(self.current_time * 1000))
+                return
+            self.canvas.set_frame(frame)
+            self.update_filter_preview()
+        self.set_timeline_position(milliseconds)
+        if follow:
+            self.follow_playhead(milliseconds)
+
+    def set_timeline_position(self, milliseconds):
+        blocked = self.slider.blockSignals(True)
+        self.slider.setValue(milliseconds)
+        self.slider.blockSignals(blocked)
+        self.current_time = milliseconds / 1000
+        self.time_label.setText(timestamp(self.current_time))
+
+    def toggle_playback(self):
+        if self.player.playbackState() == QMediaPlayer.PlayingState or self.pending_play_position is not None:
+            self.pause_playback()
+        else:
+            start = self.slider.value()
+            if self.player.mediaStatus() == QMediaPlayer.EndOfMedia or start >= self.slider.maximum():
+                start = 0
+            self.begin_playback(start)
+
+    def play_selected_cue(self):
+        rows = self.selected_rows()
+        if len(rows) == 1:
+            cue = self.cues[rows[0]]
+            start, end = round(cue.start * 1000), min(round(cue.end * 1000), round(self.duration * 1000))
+            if 0 <= start < end:
+                self.begin_playback(start, end)
+
+    def begin_playback(self, start, end=None):
+        if self.worker is not None or not self.video_path:
+            return
+        self.commit_editor()
+        self.pause_playback()
+        self.clip_end = end
+        self.pending_play_position = start
+        self.followed_row = None
+        self.start_pending_playback()
+
+    def start_pending_playback(self, *args):
+        if self.pending_play_position is None:
+            return
+        status = self.player.mediaStatus()
+        if status in (QMediaPlayer.NoMedia, QMediaPlayer.LoadingMedia):
+            return
+        if status == QMediaPlayer.InvalidMedia:
+            self.playback_error(self.player.error(), self.player.errorString())
+            return
+        position, self.pending_play_position = self.pending_play_position, None
+        if self.player.isSeekable():
+            self.player.setPosition(position)
+        elif position:
+            self.statusBar().showMessage('Video này không hỗ trợ tua khi phát.')
+            return
+        self.player.play()
+        self.set_timeline_position(position)
+        self.follow_playhead(position)
+
+    def pause_playback(self):
+        self.pending_play_position = self.clip_end = None
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.player.pause()
+
+    def playback_state_changed(self, state):
+        playing = state == QMediaPlayer.PlayingState
+        self.play_button.setText('Tạm dừng' if playing else 'Phát')
+        self.canvas.setEnabled(self.worker is None and not playing)
+        if not playing and not self.canvas.playback_image.isNull():
+            if not self.canvas.freeze_playback_frame():
+                self.seek(self.slider.value(), follow=False)
+            self.update_filter_preview()
+
+    def playback_error(self, error, message):
+        self.pause_playback()
+        self.statusBar().showMessage(f'Không phát được video. {message}')
+
+    def show_playback_frame(self, frame):
+        if self.player.playbackState() != QMediaPlayer.PlayingState or not frame.isValid():
+            return
+        if self.clip_end is None or frame.startTime() < self.clip_end * 1000:
+            self.canvas.set_playback_image(frame.toImage())
+
+    def playback_position_changed(self, milliseconds):
+        if self.player.playbackState() != QMediaPlayer.PlayingState:
+            return
+        if self.table.state() == QAbstractItemView.EditingState:
+            self.pause_playback()
+        elif self.clip_end is not None and milliseconds >= self.clip_end:
+            self.set_timeline_position(self.clip_end - 1)
+            self.pause_playback()
+        else:
+            self.set_timeline_position(milliseconds)
+            self.follow_playhead(milliseconds)
+
+    def index_cue_positions(self):
+        self.cue_positions = sorted((round(cue.start * 1000), row) for row, cue in enumerate(self.cues))
+        self.followed_row = None
+
+    def follow_playhead(self, milliseconds):
+        index = bisect_right(self.cue_positions, (milliseconds, len(self.cues))) - 1
+        row = self.cue_positions[index][1] if index >= 0 else None
+        if row is None or milliseconds >= round(self.cues[row].end * 1000):
+            self.followed_row = None
+            if self.table.selectionModel().hasSelection():
+                self.table.clearSelection()
+        elif self.followed_row != row:
+            self.followed_row = row
+            self.table.setCurrentCell(row, 2, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
 
     def settings(self, use_bands=True):
         if self.canvas.frame is None or not self.canvas.roi:
@@ -907,6 +1114,7 @@ class MainWindow(QMainWindow):
             self.line_picker.blockSignals(blocked)
 
     def preview(self):
+        self.pause_playback()
         try:
             # A recheck after import must use the scan's locked positions as well.
             cfg = self.settings(use_bands=self._ocr_settings is not None)
@@ -925,6 +1133,29 @@ class MainWindow(QMainWindow):
             return
         self.commit_editor()
         self.start_job('video', self.video_path, cfg)
+
+    def run_range(self):
+        if self.worker is not None:
+            return
+        self.pause_playback()
+        self.commit_editor()
+        try:
+            cfg = self.settings()
+            if self.lock_line.isChecked() and not self.preview_bands:
+                raise ValueError('Đọc thử ở khung hình có sub để khóa dòng, hoặc tắt khóa dòng trong Tùy chọn.')
+        except ValueError as error:
+            QMessageBox.information(self, 'Cần chuẩn bị vùng đọc', str(error))
+            return
+        selected = [self.cues[row] for row in self.selected_rows()]
+        if len(selected) >= 2:
+            start = min(cue.start for cue in selected)
+            end = max(cue.end for cue in selected)
+        else:
+            start, end = max(0., self.current_time - 2.), min(self.duration, self.current_time + 3.)
+        dialog = ScanRangeDialog(start, min(end, self.duration), self.duration, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.start_job('range', self.video_path, cfg, time_range=dialog.time_range)
+        dialog.deleteLater()
 
     def export_colab(self, reusable=False):
         if self.worker is not None:
@@ -1003,9 +1234,10 @@ class MainWindow(QMainWindow):
                               + ('\nKhông tìm thấy sub phù hợp. Kiểm tra vùng chọn và ngôn ngữ.' if not cues else ''))
         self.statusBar().showMessage('Đã nhập kết quả và áp dụng cấu hình OCR từ Colab.')
 
-    def start_job(self, mode, source, cfg):
+    def start_job(self, mode, source, cfg, *, time_range=None):
         if self.worker is not None:
             return
+        self.pause_playback()
         self.filter_preview_timer.stop()
         self.update_filter_preview()
         if self.engine is not None and (self.engine.device != cfg.device or self.engine.model_size != cfg.model_size):
@@ -1015,12 +1247,13 @@ class MainWindow(QMainWindow):
         self.table.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.progress_bar.setRange(0, 0)
-        self.progress_bar.setFormat(f'Quét · bước {cfg.interval:g} giây · %p%')
+        self.progress_bar.setFormat('Quét đoạn · từng khung hình · %p%' if time_range is not None
+                                    else f'Quét · bước {cfg.interval:g} giây · %p%')
         self.log.setPlainText(f'PP-OCRv6 {cfg.model_size.capitalize()} · {cfg.device.upper()}\n'
                               + ('Đang khởi tạo OCR…' if self.engine is None else 'Đang đọc phụ đề…'))
         if mode == 'preview' and cfg.brightness_min is not None:
             self.filter_preview_result.setText('Đang đọc thử…')
-        self.worker = Worker(mode, source, cfg, self.engine)
+        self.worker = Worker(mode, source, cfg, self.engine, time_range=time_range)
         self.worker.done.connect(self.job_done)
         self.worker.failed.connect(self.job_failed)
         self.worker.progress.connect(self.update_progress)
@@ -1029,9 +1262,11 @@ class MainWindow(QMainWindow):
         self.worker.start()
 
     def update_progress(self, time, total, count, text):
-        self.progress_bar.setRange(0, 1000 if total else 0)
-        if total:
-            self.progress_bar.setValue(min(1000, int(time / total * 1000)))
+        time_range = self.worker.time_range if self.worker is not None else None
+        start = time_range[0] if time_range is not None else 0.
+        self.progress_bar.setRange(0, 1000 if total > start else 0)
+        if total > start:
+            self.progress_bar.setValue(min(1000, int((time - start) / (total - start) * 1000)))
         self.statusBar().showMessage(f'{timestamp(time)} / {timestamp(total)} · {count} đoạn · {text.replace(chr(10), " / ")}')
 
     def job_done(self, payload):
@@ -1068,14 +1303,19 @@ class MainWindow(QMainWindow):
             self.log.setPlainText('\n'.join(f'{"GIỮ" if line.accepted else "LOẠI"} · {line.score:.0%} · {line.text}' for line in result.lines)
                                   or 'Không thấy chữ. Hãy thử khung hình khác hoặc khoanh lại vùng sub.')
             if not result.text and result.lines:
-                self.log.appendPlainText('Không có cụm chữ căn giữa đạt bộ lọc.' if cfg.centered_subtitles else
-                                         'Kiểm tra ngôn ngữ, ngưỡng OCR hoặc màu mẫu trong Tùy chọn.')
+                center = cfg.subtitle_center_x(self._last_preview_frame.shape[1])
+                if center is not None and not any(line.box[0] <= center <= line.box[2] for line in result.lines):
+                    self.log.appendPlainText('Không có khung chữ chạm hoặc cắt qua trục giữa video.')
+                else:
+                    self.log.appendPlainText('Kiểm tra ngôn ngữ, ngưỡng OCR, màu mẫu hoặc khóa dòng trong Tùy chọn.')
             if cfg.verify_subtitles and any(risk_reason(line.text, line.score) for line in result.lines):
                 self.log.appendPlainText('Dòng toàn số hoặc chữ ngắn chưa đủ điểm cần xác nhận. Không dùng khung không có phụ đề thật để lấy mẫu khóa dòng.')
             self.statusBar().showMessage('Đọc thử xong. Bỏ tích chữ trong cảnh nếu có, rồi bấm Đọc cả video.')
             if self._capture_style_pending:
                 self._capture_style_pending = False
                 self.capture_style_from_preview()
+        elif mode == 'range':
+            self.add_range_results(result)
         else:
             self.cues, self.undo_stack = result, []
             self.review_candidates = self.worker.review_candidates
@@ -1106,6 +1346,29 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Quét hoàn tất. Có thể sửa chữ, xóa hoặc gộp các đoạn liền nhau.')
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(1000)
+
+    def add_range_results(self, result):
+        cfg = self.worker.cfg
+        added = missing_cues(self.cues, result, cfg.min_duration)
+        occupied = [*self.cues, *added, *(item.cue for item in self.review_candidates)]
+        reviews = [replace(item, cue=cue) for item in self.worker.review_candidates
+                   for cue in missing_cues(occupied, [item.cue], cfg.min_duration)]
+        if added or reviews:
+            self.store_undo()
+            self.cues = sorted([*self.cues, *added], key=lambda cue: cue.start)
+            self.review_candidates = sorted([*self.review_candidates, *reviews], key=lambda item: item.cue.start)
+            if self.last_result_settings is None:
+                self.last_result_settings = copy.deepcopy(cfg)
+                self.last_result_device = {'DmlExecutionProvider': 'dml', 'CUDAExecutionProvider': 'cuda'}.get(self.engine.provider, 'cpu')
+                self.result_language = cfg.language
+                self.last_scan_stats = self.worker.stats
+            self.fill_table(selected=self.cues.index(added[0]) if added else None)
+        start, end = self.worker.time_range
+        summary = f'Đọc đoạn {timestamp(start)} – {timestamp(end)} · bổ sung {len(added)} phụ đề'
+        if reviews:
+            summary += f' · {len(reviews)} đoạn cần kiểm tra'
+        self.log.setPlainText(summary + f'\nOCR {self.worker.stats.ocr_calls} lần, quét từng khung hình.')
+        self.statusBar().showMessage(summary)
 
     def job_failed(self, message):
         self._capture_style_pending = False
@@ -1139,6 +1402,10 @@ class MainWindow(QMainWindow):
     def update_actions(self):
         ready = self.worker is None
         rows = self.selected_rows()
+        self.play_button.setEnabled(ready and self.capture is not None)
+        self.play_cue_button.setEnabled(ready and self.capture is not None and len(rows) == 1
+                                        and self.cues[rows[0]].start < min(self.cues[rows[0]].end, self.duration))
+        self.run_range_button.setEnabled(ready and self.capture is not None and self.duration > 0)
         self.export_button.setEnabled(ready and bool(self.cues))
         self.edit_button.setEnabled(ready and len(rows) == 1)
         self.delete_button.setEnabled(ready and bool(rows))
@@ -1149,6 +1416,7 @@ class MainWindow(QMainWindow):
         self.review_button.setEnabled(ready and bool(self.review_candidates))
 
     def fill_table(self, selected=None):
+        self.index_cue_positions()
         self._rendering = True
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.cues))
@@ -1211,6 +1479,8 @@ class MainWindow(QMainWindow):
             return
         self.store_undo()
         self.cues[row] = new
+        if col in (0, 1):
+            self.index_cue_positions()
         self.table.blockSignals(True)
         if col in (0, 1):
             item.setText(timestamp(new.start if col == 0 else new.end))
@@ -1227,6 +1497,7 @@ class MainWindow(QMainWindow):
             self.table.setFocus()
 
     def edit_selected(self):
+        self.pause_playback()
         rows = self.selected_rows()
         if len(rows) == 1 and self.worker is None:
             item = self.table.item(rows[0], 2)
@@ -1277,6 +1548,7 @@ class MainWindow(QMainWindow):
 
     def open_verification(self):
         if self.worker is None and self.review_candidates:
+            self.pause_playback()
             from .verification_ui import VerificationDialog
             dialog = VerificationDialog(self)
             dialog.exec()
@@ -1321,15 +1593,17 @@ class MainWindow(QMainWindow):
 
     def table_menu(self, pos):
         menu = QMenu(self)
-        for button in (self.edit_button, self.delete_button, self.merge_button, self.undo_button):
+        for button in (self.play_cue_button, self.edit_button, self.delete_button, self.merge_button, self.undo_button):
             action = menu.addAction(button.text())
             action.setEnabled(button.isEnabled())
             action.triggered.connect(button.click)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def jump_to_cue(self, row, col):
-        if 0 <= row < len(self.cues):
-            self.slider.setValue(round(self.cues[row].start * 1000))
+        modifiers = QApplication.keyboardModifiers()
+        if 0 <= row < len(self.cues) and not modifiers & (Qt.ControlModifier | Qt.ShiftModifier):
+            self.pause_playback()
+            self.seek(round(self.cues[row].start * 1000), follow=False)
 
     def export(self):
         self.commit_editor()
@@ -1377,6 +1651,8 @@ class MainWindow(QMainWindow):
             self.cancel_job()
             event.ignore()
         else:
+            self.pause_playback()
+            self.player.setSource(QUrl())
             if self.capture:
                 self.capture.release()
             event.accept()

@@ -90,7 +90,7 @@ class AdaptiveTests(unittest.TestCase):
         self.assertEqual(stats.retry_calls, 1)
         self.assertEqual(stats.uncertain_samples, 1)
 
-    def test_offset_crop_uses_original_video_center_for_reads_and_retries(self):
+    def test_offset_crop_uses_original_video_axis_for_reads_and_retries(self):
         stream = SimpleNamespace(duration=1, time_base=.1, average_rate=10, width=96, height=16)
         metadata = SimpleNamespace(streams=SimpleNamespace(video=[stream]))
         frame = np.zeros((16, 96, 3), dtype=np.uint8)
@@ -105,6 +105,19 @@ class AdaptiveTests(unittest.TestCase):
         for call in engine.read.call_args_list:
             self.assertEqual(call.args[0].shape, (16, 64, 3))
             self.assertEqual(call.kwargs['subtitle_center_x'], 40.)
+
+    def test_range_includes_frame_visible_at_start_and_excludes_end(self):
+        stream = SimpleNamespace(duration=6, time_base=.1, average_rate=10, width=32, height=16)
+        metadata = SimpleNamespace(streams=SimpleNamespace(video=[stream]))
+        sequence = [(index / 10, .1, np.full((16, 32, 3), index, dtype=np.uint8)) for index in range(6)]
+        engine = FakeEngine(lambda index: '你好')
+        cfg = Settings((0, 0, 32, 16), interval=0, verify_subtitles=False)
+        with patch('subocr.video.av.open', return_value=nullcontext(metadata)), \
+                patch('subocr.video.frames', return_value=iter(sequence)) as frames:
+            cues = extract('fake.mp4', cfg, engine, threading.Event(), time_range=(.15, .4))
+        frames.assert_called_once_with('fake.mp4', seek_to=.15)
+        self.assertEqual(engine.indices, [1, 2, 3])
+        self.assertEqual([(cue.start, cue.end, cue.text) for cue in cues], [(.15, .4, '你好')])
 
     def test_final_partial_interval_is_checked(self):
         times = [i * .04 for i in range(59)]

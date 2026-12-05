@@ -3,13 +3,16 @@ os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 from pathlib import Path
 import sys
 import time
+from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app import MainWindow, configure_app
+from subocr.ui import ScanRangeDialog
 
 
 def wait_job(app, window, timeout=90):
@@ -20,6 +23,51 @@ def wait_job(app, window, timeout=90):
         if time.monotonic() > limit:
             window.cancel_job()
             raise TimeoutError('GUI job did not finish')
+
+
+def wait_until(condition, timeout=6):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise TimeoutError('Playback did not reach the expected state')
+        QTest.qWait(20)
+
+
+def check_playback_and_range(app, window):
+    original = window.cues[:]
+    window.table.selectRow(0)
+    window.jump_to_cue(0, 2)
+    assert abs(window.current_time - original[0].start) <= .001
+    window.play_cue_button.click()
+    wait_until(lambda: not window.canvas.playback_image.isNull())
+    wait_until(lambda: window.player.playbackState() == QMediaPlayer.PausedState)
+    assert abs(window.current_time - original[0].end) <= .002
+    assert window.selected_rows() == [0]
+
+    window.play_button.click()
+    wait_until(lambda: window.selected_rows() == [1])
+    assert original[1].start <= window.current_time < original[1].end
+    window.play_button.click()
+    assert not window.canvas.frame is None and window.canvas.playback_image.isNull()
+
+    window.delete_selected()
+    assert window.cues == [original[0], original[2]]
+
+    def set_range(dialog):
+        dialog.start_input.setText('00:00:01,750')
+        dialog.end_input.setText('3.4')
+        dialog.accept()
+        return dialog.result()
+
+    with patch.object(ScanRangeDialog, 'exec', set_range):
+        window.run_range_button.click()
+    assert window.worker is not None and window.worker.time_range == (1.75, 3.4)
+    wait_job(app, window)
+    assert [cue.text for cue in window.cues] == [cue.text for cue in original], window.log.toPlainText()
+    assert window.cues[0] is original[0] and window.cues[2] is original[2]
+    assert (window.cues[1].start, window.cues[1].end) == (2., 3.2), window.cues[1]
+    window.undo()
+    assert window.cues == [original[0], original[2]]
 
 
 def run():
@@ -67,6 +115,7 @@ def run():
     assert window.edit_button.isEnabled() and window.delete_button.isEnabled()
     assert not window.merge_button.isEnabled()
     window.grab().save('test_artifacts/app_preview.png')
+    check_playback_and_range(app, window)
     window.language.setCurrentIndex(1)
     assert not window.preview_bands
     window.slider.setValue(800)
@@ -74,7 +123,7 @@ def run():
     wait_job(app, window)
     assert window.preview_bands and 'All students' in window.log.toPlainText()
     window.close()
-    print('GUI OCR passed: two-column layout, ROI, preview, adaptive 0.5s scan, row actions and language switch.')
+    print('GUI passed: OCR, timestamp playback, row following, bounded OCR, undo and language switching.')
 
 
 if __name__ == '__main__':

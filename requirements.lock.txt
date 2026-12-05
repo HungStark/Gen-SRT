@@ -45,8 +45,12 @@ protobuf==7.36.2
     # via onnxruntime-directml
 pyclipper==1.4.0
     # via rapidocr
-pyside6-essentials==6.8.3
+pyside6-addons==6.8.3
     # via -r requirements.txt
+pyside6-essentials==6.8.3
+    # via
+    #   -r requirements.txt
+    #   pyside6-addons
 pyyaml==6.0.3
     # via
     #   omegaconf
@@ -58,7 +62,9 @@ requests==2.34.2
 shapely==2.2.0
     # via rapidocr
 shiboken6==6.8.3
-    # via pyside6-essentials
+    # via
+    #   pyside6-addons
+    #   pyside6-essentials
 six==1.17.0
     # via rapidocr
 sympy==1.14.0

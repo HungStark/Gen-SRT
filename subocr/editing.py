@@ -3,6 +3,8 @@ from dataclasses import replace
 import math
 import re
 
+from .core import normalized
+
 
 def parse_time(value: str) -> float:
     value = value.strip().replace(',', '.')
@@ -66,3 +68,23 @@ def merge_cues(cues, rows, content_row):
         raise ValueError('Thời gian của các đoạn được gộp chưa hợp lệ.')
     merged = replace(source, start=start, end=end, edited=True, review=any(c.review for c in selected))
     return [*cues[:rows[0]], merged, *cues[rows[-1] + 1:]]
+
+
+def missing_cues(existing, scanned, min_duration):
+    """Fit new readings into gaps without altering existing cues."""
+    occupied = sorted(existing, key=lambda cue: cue.start)
+    added = []
+    for cue in scanned:
+        overlaps = [old for old in occupied if old.start < cue.end and cue.start < old.end]
+        if any(normalized(old.text) == normalized(cue.text) for old in overlaps):
+            continue
+        start = cue.start
+        gaps = []
+        for old in overlaps:
+            if old.start > start:
+                gaps.append((start, old.start))
+            start = max(start, old.end)
+        gaps.append((start, cue.end))
+        added.extend(replace(cue, start=left, end=right) for left, right in gaps
+                     if right - left + 1e-9 >= min_duration and round(right * 1000) > round(left * 1000))
+    return added

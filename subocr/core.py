@@ -70,8 +70,8 @@ class Settings:
             return None
         x, _, width, _ = self.roi
         center = frame_width / 2 - x
-        if not 0 < center < width:
-            raise ValueError('Khi bật Ưu tiên phụ đề căn giữa, vùng OCR phải bao qua trục giữa video.')
+        if not 0 <= center <= width:
+            raise ValueError('Khi bật Ưu tiên phụ đề căn giữa, vùng OCR phải chạm hoặc cắt qua trục giữa video.')
         return center
 
 
@@ -326,25 +326,20 @@ class OcrEngine:
                 rows.append([line])
             else:
                 target.append(line)
-        runs = ((index, run) for index, row in enumerate(rows)
-                for run in _horizontal_runs(row, w, video_center is not None))
+        runs = (run for row in rows for run in _horizontal_runs(row, w, video_center is not None))
         lines = []
         candidates = []
-        centered_candidates = {}
-        for row_index, run in runs:
+        for run in runs:
             sep = '' if has_han(''.join(r.text for r in run)) else ' '
             box = (min(r.box[0] for r in run), min(r.box[1] for r in run),
                    max(r.box[2] for r in run), max(r.box[3] for r in run))
             left, top, right, bottom = box
             text = sep.join(r.text for r in run)
             score = sum(r.score * max(1, len(r.text)) for r in run) / sum(max(1, len(r.text)) for r in run)
-            if video_center is not None:
-                distance = abs((left + right) / 2 - video_center)
-                tolerance = max(3, min(w * .025, (bottom - top) * .75))
-                if distance > tolerance:
-                    # Keep the rejected box available for the read-preview overlay.
-                    lines.append(Line(text, score, box))
-                    continue
+            if video_center is not None and not left <= video_center <= right:
+                # Keep the rejected box available for the read-preview overlay.
+                lines.append(Line(text, score, box))
+                continue
             if cfg.language == 'en' and matches_language(text, 'en'):
                 patch = enlarged[max(0, round(top * scale) - 2): min(enlarged.shape[0], round(bottom * scale) + 2),
                                  max(0, round(left * scale) - 2): min(enlarged.shape[1], round(right * scale) + 2)]
@@ -368,16 +363,8 @@ class OcrEngine:
             numeric_in_band = (bool(cfg.line_bands) or cfg.verify_subtitles) and band_ok and bool(re.search(r'\d', text)) and not has_han(text) and not re.search('[a-zA-Z]', text)
             candidate = (matches_language(text, cfg.language) or numeric_in_band) and band_ok and color_ok
             lines.append(line)
-            if not candidate:
-                continue
-            if video_center is None:
+            if candidate:
                 candidates.append(line)
-            else:
-                rank = (distance, -score)
-                best = centered_candidates.get(row_index)
-                if best is None or rank < best[0]:
-                    centered_candidates[row_index] = (rank, line)
-        candidates.extend(line for _, line in centered_candidates.values())
         for line in candidates:
             line.accepted = line.score >= cfg.confidence
         uncertain = any(not line.accepted for line in candidates)
