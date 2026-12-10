@@ -52,6 +52,10 @@ def check_playback_and_range(app, window):
 
     window.delete_selected()
     assert window.cues == [original[0], original[2]]
+    assert window.lock_line.isChecked()
+    old_bands = window.preview_bands
+    window.preview_bands = [(.1, .05)]
+    assert window.settings().line_bands == [(.1, .05)]
 
     def set_range(dialog):
         dialog.start_input.setText('00:00:01,750')
@@ -61,11 +65,17 @@ def check_playback_and_range(app, window):
 
     with patch.object(ScanRangeDialog, 'exec', set_range):
         window.run_range_button.click()
-    assert window.worker is not None and window.worker.time_range == (1.75, 3.4)
+    worker = window.worker
+    assert worker is not None and worker.time_range == (1.75, 3.4)
+    assert worker.cfg.interval == .5 and worker.cfg.algorithm == 'adaptive'
+    assert worker.cfg.line_bands == []
     wait_job(app, window)
+    assert worker.stats.ocr_calls < worker.stats.decoded_frames
+    assert window.settings().line_bands == [(.1, .05)]
+    window.preview_bands = old_bands
     assert [cue.text for cue in window.cues] == [cue.text for cue in original], window.log.toPlainText()
     assert window.cues[0] is original[0] and window.cues[2] is original[2]
-    assert (window.cues[1].start, window.cues[1].end) == (2., 3.2), window.cues[1]
+    assert abs(window.cues[1].start - 2.) <= .1 and abs(window.cues[1].end - 3.2) <= .1, window.cues[1]
     window.undo()
     assert window.cues == [original[0], original[2]]
 

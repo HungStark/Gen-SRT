@@ -270,8 +270,7 @@ class Worker(QThread):
             if self.mode == 'preview':
                 result = self.engine.read(self.source, self.cfg)
             else:
-                scan_cfg = replace(self.cfg, interval=0.) if self.time_range is not None else self.cfg
-                result = extract(self.source, scan_cfg, self.engine, self.cancel, self.progress.emit,
+                result = extract(self.source, self.cfg, self.engine, self.cancel, self.progress.emit,
                                  stats=self.stats, review_candidates=self.review_candidates, time_range=self.time_range)
             self.done.emit((self.engine, result, self.mode))
         except Cancelled:
@@ -461,7 +460,7 @@ class MainWindow(QMainWindow):
         self.time_label = QLabel(timestamp(0))
         timeline.addWidget(self.time_label)
         self.run_range_button = QPushButton('Đọc đoạn…')
-        self.run_range_button.setToolTip('Quét từng khung hình trong khoảng chọn và bổ sung phụ đề bị bỏ sót')
+        self.run_range_button.setToolTip('Quét đoạn với bước 0,5 giây trên toàn vùng khoanh, không khóa vị trí dòng')
         self.run_range_button.clicked.connect(self.run_range)
         timeline.addWidget(self.run_range_button)
         left.addLayout(timeline)
@@ -1140,9 +1139,7 @@ class MainWindow(QMainWindow):
         self.pause_playback()
         self.commit_editor()
         try:
-            cfg = self.settings()
-            if self.lock_line.isChecked() and not self.preview_bands:
-                raise ValueError('Đọc thử ở khung hình có sub để khóa dòng, hoặc tắt khóa dòng trong Tùy chọn.')
+            cfg = replace(self.settings(use_bands=False), interval=Settings.interval, algorithm=Settings.algorithm)
         except ValueError as error:
             QMessageBox.information(self, 'Cần chuẩn bị vùng đọc', str(error))
             return
@@ -1247,8 +1244,8 @@ class MainWindow(QMainWindow):
         self.table.setEnabled(False)
         self.cancel_button.setEnabled(True)
         self.progress_bar.setRange(0, 0)
-        self.progress_bar.setFormat('Quét đoạn · từng khung hình · %p%' if time_range is not None
-                                    else f'Quét · bước {cfg.interval:g} giây · %p%')
+        scan_label = 'Quét đoạn' if time_range is not None else 'Quét'
+        self.progress_bar.setFormat(f'{scan_label} · bước {cfg.interval:g} giây · %p%')
         self.log.setPlainText(f'PP-OCRv6 {cfg.model_size.capitalize()} · {cfg.device.upper()}\n'
                               + ('Đang khởi tạo OCR…' if self.engine is None else 'Đang đọc phụ đề…'))
         if mode == 'preview' and cfg.brightness_min is not None:
@@ -1367,7 +1364,7 @@ class MainWindow(QMainWindow):
         summary = f'Đọc đoạn {timestamp(start)} – {timestamp(end)} · bổ sung {len(added)} phụ đề'
         if reviews:
             summary += f' · {len(reviews)} đoạn cần kiểm tra'
-        self.log.setPlainText(summary + f'\nOCR {self.worker.stats.ocr_calls} lần, quét từng khung hình.')
+        self.log.setPlainText(summary + f'\nOCR {self.worker.stats.ocr_calls} lần · bước quét {cfg.interval:g} giây.')
         self.statusBar().showMessage(summary)
 
     def job_failed(self, message):
