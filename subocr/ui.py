@@ -369,6 +369,7 @@ class MainWindow(QMainWindow):
                     min(820, available.height() - 56) if available else 820)
         self.setAcceptDrops(True)
         tools_menu = self.menuBar().addMenu('Công cụ')
+        tools_menu.setToolTipsVisible(True)
         self.menuBar().setStyleSheet('QMenuBar { background: #f7f9fc; color: #203047; } '
                                     'QMenuBar::item:selected { background: #e1ece8; }')
         tools_menu.setStyleSheet('QMenu { background: #ffffff; color: #203047; } '
@@ -377,6 +378,9 @@ class MainWindow(QMainWindow):
         self.single_join_video_action.triggered.connect(self.open_single_join_dialog)
         self.join_video_action = tools_menu.addAction('Ghép video theo thứ tự · tối đa 20 phút…')
         self.join_video_action.triggered.connect(self.open_join_dialog)
+        self.split_video_action = tools_menu.addAction('Cắt video thành các phần 30 phút…')
+        self.split_video_action.setToolTip('Mở video và đọc thử một khung hình có phụ đề trước khi cắt.')
+        self.split_video_action.triggered.connect(self.open_split_dialog)
         self.transcode_video_action = tools_menu.addAction('Chuyển video từ H.265 sang H.264…')
         self.transcode_video_action.triggered.connect(self.open_transcode_dialog)
         self.capture = self.video_path = self.engine = self.worker = None
@@ -420,18 +424,12 @@ class MainWindow(QMainWindow):
         files.addWidget(self.file_label, 1)
         self.options_button = QPushButton('Tùy chọn…')
         files.addWidget(self.options_button)
-        self.colab_button = QPushButton('Colab GPU')
-        colab_menu = QMenu(self.colab_button)
-        colab_menu.setObjectName('colabMenu')
-        self.colab_export_action = colab_menu.addAction('1. Xuất gói chạy Colab…')
-        self.colab_export_action.triggered.connect(self.export_colab)
-        self.colab_reusable_action = colab_menu.addAction('Xuất gói dùng cho nhiều video…')
-        self.colab_reusable_action.triggered.connect(lambda: self.export_colab(reusable=True))
-        self.colab_import_action = colab_menu.addAction('2. Nhập kết quả Colab…')
-        self.colab_import_action.triggered.connect(self.import_colab)
-        self.colab_button.setMenu(colab_menu)
-        self.colab_button.setToolTip('Quét trên Colab, sau đó mang kết quả về chỉnh sửa trong app.')
+        (self.colab_button, self.colab_export_action,
+         self.colab_reusable_action, self.colab_import_action) = self._notebook_menu('colab')
+        (self.kaggle_button, self.kaggle_export_action,
+         self.kaggle_reusable_action, self.kaggle_import_action) = self._notebook_menu('kaggle')
         files.addWidget(self.colab_button)
+        files.addWidget(self.kaggle_button)
         left.addLayout(files)
         self.canvas = VideoCanvas()
         self.canvas.open_requested.connect(self.choose_file)
@@ -591,11 +589,27 @@ class MainWindow(QMainWindow):
         self.undo_shortcut.setContext(Qt.WidgetShortcut)
         self.undo_shortcut.activated.connect(self.undo)
         self.job_controls = [self.open_button, self.options_button, self.canvas, self.slider,
-                             self.language, self.preview_button, self.run_button, self.colab_button,
+                             self.language, self.preview_button, self.run_button, self.colab_button, self.kaggle_button,
                              self.play_button, self.play_cue_button, self.run_range_button,
-                             self.single_join_video_action, self.join_video_action, self.transcode_video_action, self.options_body]
+                             self.single_join_video_action, self.join_video_action, self.split_video_action,
+                             self.transcode_video_action, self.options_body]
         self.statusBar().showMessage('Quét 0,5 giây · chia đôi mốc đổi câu đến khoảng 0,1 giây')
         self.update_actions()
+
+    def _notebook_menu(self, platform):
+        name = platform.title()
+        button = QPushButton(f'{name} GPU')
+        menu = QMenu(button)
+        menu.setObjectName(f'{platform}Menu')
+        export_action = menu.addAction(f'1. Xuất gói chạy {name}…')
+        export_action.triggered.connect(lambda: self.export_colab(platform=platform))
+        reusable_action = menu.addAction('Xuất gói dùng cho nhiều video…')
+        reusable_action.triggered.connect(lambda: self.export_colab(reusable=True, platform=platform))
+        import_action = menu.addAction(f'2. Nhập kết quả {name}…')
+        import_action.triggered.connect(lambda: self.import_colab(platform=platform))
+        button.setMenu(menu)
+        button.setToolTip(f'Quét trên {name}, sau đó mang kết quả về chỉnh sửa trong app.')
+        return button, export_action, reusable_action, import_action
 
     def open_single_join_dialog(self):
         if self.worker is None:
@@ -617,6 +631,20 @@ class MainWindow(QMainWindow):
             dialog = TranscodeVideoDialog(self)
             dialog.exec()
             dialog.deleteLater()
+
+    def open_split_dialog(self):
+        if not self.split_video_action.isEnabled():
+            return
+        self.pause_playback()
+        try:
+            cfg = self.settings(use_bands=False)
+        except ValueError as error:
+            QMessageBox.information(self, 'Cần chuẩn bị vùng đọc', str(error))
+            return
+        from .split_ui import SplitVideoDialog
+        dialog = SplitVideoDialog(self.video_path, cfg, self.engine, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _build_options(self):
         self.options_dialog = QDialog(self)
@@ -786,6 +814,7 @@ class MainWindow(QMainWindow):
         self.canvas.lines = []
         self.canvas.update()
         self.filter_preview_timer.start()
+        self.update_split_action()
 
     def select_bands(self, *args):
         self.preview_bands = []
@@ -804,6 +833,7 @@ class MainWindow(QMainWindow):
             if line.accepted:
                 self.preview_bands.append(((line.box[1] + line.box[3]) / (2 * h), (line.box[3] - line.box[1]) / h))
         self.canvas.update()
+        self.update_split_action()
 
     def pick_color(self, color):
         self.selected_color = color
@@ -1154,9 +1184,10 @@ class MainWindow(QMainWindow):
             self.start_job('range', self.video_path, cfg, time_range=dialog.time_range)
         dialog.deleteLater()
 
-    def export_colab(self, reusable=False):
+    def export_colab(self, reusable=False, *, platform='colab'):
         if self.worker is not None:
             return
+        name = platform.title()
         try:
             cfg = self.settings()
             if self.lock_line.isChecked() and not self.preview_bands:
@@ -1164,38 +1195,36 @@ class MainWindow(QMainWindow):
         except ValueError as error:
             QMessageBox.information(self, 'Cần chọn vùng phụ đề', str(error))
             return
-        parent = QFileDialog.getExistingDirectory(self, 'Chọn nơi lưu gói Colab')
+        parent = QFileDialog.getExistingDirectory(self, f'Chọn nơi lưu gói {name}')
         if not parent:
             return
         try:
             h, w = self.canvas.frame.shape[:2]
-            folder = export_bundle(parent, self.video_path, cfg, w, h, self.duration, reusable=reusable)
+            folder = export_bundle(parent, self.video_path, cfg, w, h, self.duration,
+                                   reusable=reusable, platform=platform)
         except (OSError, ValueError, zipfile.BadZipFile) as error:
-            QMessageBox.warning(self, 'Không xuất được gói Colab', str(error))
+            QMessageBox.warning(self, f'Không xuất được gói {name}', str(error))
             return
         mode_hint = (f'Gói dùng lại cho các video {w} × {h}, cùng vùng sub/ngôn ngữ/bộ lọc. '
                      'Chọn danh sách ở ô 3 rồi chạy ô 4 để quét và tải từng kết quả.\n' if reusable else '')
-        self.log.setPlainText(f'Gói Colab: {folder}\n' + mode_hint +
-                              'Mở SubLens_Colab.ipynb trên colab.research.google.com, chọn runtime GPU.\n'
-                              f'Tải sublens_colab_{Path(self.video_path).stem}.zip ở ô 2 và chọn video từ Drive hoặc tải lên.\n'
-                              'Khi quét một video, tải ZIP ở ô 5. Mở video đã quét rồi chọn Colab GPU → Nhập kết quả Colab để mở ZIP hoặc JSON.')
-        self.statusBar().showMessage(f'Đã xuất gói Colab: {folder}')
-        QMessageBox.information(self, 'Đã xuất gói Colab',
-                                f'Đã lưu tại:\n{folder}\n\n' + mode_hint +
-                                '1. Mở colab.research.google.com → Upload notebook → SubLens_Colab.ipynb.\n'
-                                '2. Chọn Runtime → Change runtime type → GPU, chạy các ô theo thứ tự.\n'
-                                f'3. Tải sublens_colab_{Path(self.video_path).stem}.zip ở ô 2 và chọn video theo hướng dẫn trong notebook.\n'
-                                '4. Ô 4 lưu kết quả nếu bật lưu Drive. Khi quét một video, tải ZIP ở ô 5. Mở video đã quét rồi nhập ZIP hoặc JSON về app.\n\n'
-                                'Gói không chứa video. Khi dùng Colab, video sẽ được xử lý trên máy chủ Google.')
+        source_hint = ('Dùng Add Input trên Kaggle để thêm gói và video, rồi chọn đường dẫn ở ô 2 và ô 3.\n'
+                       if platform == 'kaggle' else 'Ở ô 2, điền đường dẫn ZIP trên Google Drive.\n')
+        instructions = (f'Mở SubLens_{name}.ipynb trên {name} và làm theo HUONG_DAN.txt.\n'
+                        + source_hint + mode_hint +
+                        f'Mở video đã quét rồi chọn {name} GPU → Nhập kết quả {name} để mở ZIP hoặc JSON.')
+        self.log.setPlainText(f'Gói {name}: {folder}\n' + instructions)
+        self.statusBar().showMessage(f'Đã xuất gói {name}: {folder}')
+        QMessageBox.information(self, f'Đã xuất gói {name}', f'Đã lưu tại:\n{folder}\n\n' + instructions)
 
-    def import_colab(self):
+    def import_colab(self, *, platform='colab'):
         if self.worker is not None:
             return
+        name = platform.title()
         if not self.video_path:
-            QMessageBox.information(self, 'Cần mở video', 'Mở video gốc trước khi nhập kết quả Colab.')
+            QMessageBox.information(self, 'Cần mở video', f'Mở video gốc trước khi nhập kết quả {name}.')
             return
-        path, _ = QFileDialog.getOpenFileName(self, 'Nhập kết quả Colab', '',
-                                             'Kết quả Colab (*.zip *.sublens.json *.json);;ZIP kết quả (*.zip);;JSON (*.json)')
+        path, _ = QFileDialog.getOpenFileName(self, f'Nhập kết quả {name}', '',
+                                             f'Kết quả {name} (*.zip *.sublens.json *.json);;ZIP kết quả (*.zip);;JSON (*.json)')
         if not path:
             return
         try:
@@ -1205,11 +1234,11 @@ class MainWindow(QMainWindow):
                 cues = partition_imported(cues, reviews)
             cues, reviews = release_approved_short_letters(cues, reviews)
         except (OSError, ValueError) as error:
-            QMessageBox.warning(self, 'Không nhập được kết quả Colab', str(error))
+            QMessageBox.warning(self, f'Không nhập được kết quả {name}', str(error))
             return
         self.commit_editor()
         if (self.cues or self.review_candidates) and QMessageBox.question(self, 'Thay kết quả hiện tại?',
-                                              'Nhập kết quả Colab sẽ thay danh sách phụ đề và áp dụng cấu hình OCR của kết quả. Tiếp tục?',
+                                              f'Nhập kết quả {name} sẽ thay danh sách phụ đề và áp dụng cấu hình OCR của kết quả. Tiếp tục?',
                                               QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self.apply_ocr_settings(cfg)
@@ -1223,13 +1252,13 @@ class MainWindow(QMainWindow):
         self.fill_table()
         self.progress_bar.setRange(0, 1000)
         self.progress_bar.setValue(1000)
-        self.log.setPlainText(f'Đã nhập {len(cues)} đoạn từ kết quả Colab ({device.upper()}).\n'
+        self.log.setPlainText(f'Đã nhập {len(cues)} đoạn từ kết quả {name} ({device.upper()}).\n'
                               + (f'{len(reviews)} đoạn nghi vấn được giữ ở Cần kiểm tra, chưa đưa vào SRT.\n' if reviews else '') +
                               f'Đã áp dụng vùng đọc, ngôn ngữ, model, thiết bị, khóa dòng và các bộ lọc từ kết quả.\n'
                               f'OCR {stats.ocr_calls} lần · {stats.elapsed:.1f} giây. '
                               'Chỉnh sửa bảng bên phải rồi xuất SRT.'
                               + ('\nKhông tìm thấy sub phù hợp. Kiểm tra vùng chọn và ngôn ngữ.' if not cues else ''))
-        self.statusBar().showMessage('Đã nhập kết quả và áp dụng cấu hình OCR từ Colab.')
+        self.statusBar().showMessage(f'Đã nhập kết quả và áp dụng cấu hình OCR từ {name}.')
 
     def start_job(self, mode, source, cfg, *, time_range=None):
         if self.worker is not None:
@@ -1399,6 +1428,7 @@ class MainWindow(QMainWindow):
     def update_actions(self):
         ready = self.worker is None
         rows = self.selected_rows()
+        self.update_split_action()
         self.play_button.setEnabled(ready and self.capture is not None)
         self.play_cue_button.setEnabled(ready and self.capture is not None and len(rows) == 1
                                         and self.cues[rows[0]].start < min(self.cues[rows[0]].end, self.duration))
@@ -1411,6 +1441,11 @@ class MainWindow(QMainWindow):
         self.undo_button.setEnabled(ready and bool(self.undo_stack))
         self.review_button.setText(f'Cần kiểm tra ({len(self.review_candidates)})')
         self.review_button.setEnabled(ready and bool(self.review_candidates))
+
+    def update_split_action(self):
+        self.split_video_action.setEnabled(self.worker is None and bool(self.video_path)
+                                          and self._last_preview_frame is not None
+                                          and any(line.accepted for line in self._last_preview_lines))
 
     def fill_table(self, selected=None):
         self.index_cue_positions()
@@ -1666,10 +1701,10 @@ QPushButton#primary:hover { background: #106253; }
 QPushButton#primary:disabled { background: #b7ccc7; border-color: #b7ccc7; }
 QComboBox { background: white; color: black; padding: 5px; border: 1px solid #cad3df; border-radius: 4px; }
 QAbstractSpinBox { color: black; }
-QMenu#colabMenu { background: #262b34; color: #ffffff; border: 1px solid #526174; padding: 4px; }
-QMenu#colabMenu::item { color: #ffffff; padding: 7px 12px; }
-QMenu#colabMenu::item:selected { color: #ffffff; background: #167968; }
-QMenu#colabMenu::item:disabled { color: #ffffff; }
+QMenu#colabMenu, QMenu#kaggleMenu { background: #262b34; color: #ffffff; border: 1px solid #526174; padding: 4px; }
+QMenu#colabMenu::item, QMenu#kaggleMenu::item { color: #ffffff; padding: 7px 12px; }
+QMenu#colabMenu::item:selected, QMenu#kaggleMenu::item:selected { color: #ffffff; background: #167968; }
+QMenu#colabMenu::item:disabled, QMenu#kaggleMenu::item:disabled { color: #ffffff; }
 QComboBox#languageSelector QAbstractItemView { background: #262b34; color: #ffffff; border: 1px solid #526174; selection-background-color: #167968; selection-color: #ffffff; outline: none; }
 QComboBox#languageSelector QAbstractItemView::item { color: #ffffff; background: #262b34; min-height: 26px; }
 QComboBox#languageSelector QAbstractItemView::item:selected { color: #ffffff; background: #167968; }

@@ -25,16 +25,20 @@ class ColabNotebookTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(dir=ROOT / 'test_artifacts')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-        nb = json.loads((ROOT / 'colab/SubLens_Colab.ipynb').read_text(encoding='utf-8'))
-        self.cells = [''.join(cell['source']) for cell in nb['cells'] if cell['cell_type'] == 'code']
+        for platform in ('Colab', 'Kaggle'):
+            nb = json.loads((ROOT / 'colab' / f'SubLens_{platform}.ipynb').read_text(encoding='utf-8'))
+            cells = [''.join(cell['source']) for cell in nb['cells'] if cell['cell_type'] == 'code']
+            setattr(self, f'{platform.lower()}_cells', cells)
+        self.cells = self.colab_cells
         tree = ast.parse(self.cells[1])
         function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'run_logged')
-        namespace = {'deque': deque, 'Path': Path, 'subprocess': subprocess}
+        namespace = {'deque': deque, 'Path': Path, 'subprocess': subprocess, 'WORK_ROOT': self.root}
         exec(compile(ast.Module(body=[function], type_ignores=[]), '<notebook logger>', 'exec'), namespace)
         self.run_logged = namespace['run_logged']
 
-    def exec_cell(self, index, namespace, **params):
-        tree = ast.parse(self.cells[index])
+    def exec_cell(self, index, namespace, *, platform='colab', **params):
+        cells = self.colab_cells if platform == 'colab' else self.kaggle_cells
+        tree = ast.parse(cells[index])
         for node in tree.body:
             if isinstance(node, ast.Assign):
                 for target in node.targets:
@@ -56,13 +60,20 @@ class ColabNotebookTests(unittest.TestCase):
 
     def test_installation_targets_python312_and_keeps_kernel_packages(self):
         # Execute the real setup cell, replacing only actual external commands.
-        tree = ast.parse(self.cells[1].replace('/content', self.root.as_posix()))
-        tree.body = [node for node in tree.body if not isinstance(node, ast.FunctionDef)]
+        kaggle_working = self.root / 'kaggle/working'
+        kaggle_runtime = self.root / 'kaggle_runtime'
         commands = []
         def logged(command, **kwargs):
             commands.append((command, kwargs))
-        for device, package in [('GPU', 'onnxruntime-gpu[cuda,cudnn]==1.23.2'), ('CPU', 'onnxruntime==1.23.2')]:
-            with self.subTest(device=device):
+        for platform, device, package in [('Colab', 'GPU', 'onnxruntime-gpu[cuda,cudnn]==1.23.2'),
+                                           ('Kaggle', 'CPU', 'onnxruntime==1.23.2')]:
+            with self.subTest(platform=platform, device=device):
+                cells = self.colab_cells if platform == 'Colab' else self.kaggle_cells
+                source = (cells[1].replace('/content', self.root.as_posix())
+                          .replace('/kaggle/working', kaggle_working.as_posix())
+                          .replace('/tmp/sublens_kaggle', kaggle_runtime.as_posix()))
+                tree = ast.parse(source)
+                tree.body = [node for node in tree.body if not isinstance(node, ast.FunctionDef)]
                 commands.clear()
                 namespace = {'run_logged': logged, 'OCR_DEVICE': device}
                 with patch('subprocess.run', return_value=SimpleNamespace(stdout='T4')) as run, \
@@ -78,6 +89,7 @@ class ColabNotebookTests(unittest.TestCase):
                 self.assertEqual([cmd[-1] for cmd in installs if cmd[-1].startswith('onnxruntime')], [package])
                 self.assertIn('from rapidocr import RapidOCR', commands[-1][0][-2])
                 self.assertEqual(commands[-1][0][-1], device)
+                self.assertEqual(namespace['WORK_ROOT'], kaggle_runtime if platform == 'Kaggle' else self.root)
                 self.assertTrue(Path(namespace['OCR_PYTHON']).as_posix().endswith('sublens_runtime_py312/bin/python'))
 
     def test_preflight_checks_selected_device_without_downloading_a_default_model(self):
@@ -346,6 +358,218 @@ class ColabNotebookTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'gói dùng cho nhiều video'):
             self.exec_cell(3, env, video_source='Tải lên')
         self.assertEqual(env['video_queue'], [])
+
+    def test_colab_opens_bundle_from_drive_with_relative_or_absolute_path(self):
+        from subocr.colab import export_bundle
+        from subocr.core import Settings
+
+        video = self.root / 'Tập 01.mp4'
+        video.write_bytes(b'video')
+        exported = export_bundle(self.root, video, Settings((0, 60, 320, 40), 'en', model_size='tiny'),
+                                 320, 100, .5)
+        zip_path, = exported.glob('*.zip')
+        mount_point = self.root / 'drive'
+        relative_path = Path('Gói OCR') / zip_path.name
+        drive_bundle = mount_point / 'MyDrive' / relative_path
+        mounts = []
+
+        def mount(path):
+            mounts.append(Path(path))
+            drive_bundle.parent.mkdir(parents=True)
+            shutil.copyfile(zip_path, drive_bundle)
+
+        google = ModuleType('google')
+        colab = ModuleType('google.colab')
+        colab.drive = SimpleNamespace(mount=mount)
+        colab.files = SimpleNamespace()  # A local upload request would fail.
+        google.colab = colab
+        self.cells[2] = self.cells[2].replace('/content/drive', mount_point.as_posix())
+        env = {'WORK_ROOT': self.root, 'OCR_PYTHON': sys.executable, 'OCR_ENV': dict(os.environ),
+               'run_logged': self.run_logged}
+        with patch.dict(sys.modules, {'google': google, 'google.colab': colab}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'Điền drive_bundle_path'):
+                self.exec_cell(2, env)
+            self.assertEqual(mounts, [])
+            for path in (relative_path, drive_bundle):
+                self.exec_cell(2, env, drive_bundle_path=str(path))
+                self.assertEqual(env['bundle'], drive_bundle)
+                self.assertEqual(env['job']['video']['name'], video.name)
+                self.assertTrue((env['workspace'] / 'models/PP-OCRv6_rec_tiny.onnx').is_file())
+            with self.assertRaisesRegex(ValueError, 'Không tìm thấy tệp ZIP'):
+                self.exec_cell(2, env, drive_bundle_path='missing.zip')
+        self.assertIsNone(env['job'])
+        self.assertEqual(mounts, [mount_point])
+
+    def test_kaggle_finds_bundle_and_video_in_drive_folder_by_name(self):
+        from subocr.colab import export_bundle
+        from subocr.core import Settings
+
+        video = self.root / 'Tập 01.mp4'
+        video.write_bytes(b'video')
+        exported = export_bundle(self.root, video, Settings((0, 60, 320, 40), 'en', model_size='tiny'),
+                                 320, 100, .5, platform='kaggle')
+        zip_path, = exported.glob('*.zip')
+        key = {'type': 'service_account', 'private_key': 'test-key'}
+        secret_names, installed, requested = [], [], []
+        remote_folder = "SubLens/Phim d'Azur"
+        folder_type = 'application/vnd.google-apps.folder'
+        folder_items = [{'id': 'zip-id', 'name': zip_path.name, 'resourceKey': 'resource'},
+                        {'id': 'video-id', 'name': video.name, 'size': '5'}]
+
+        def logged(command, **kwargs):
+            if 'pip' in command:
+                installed.append(command[-1])
+            else:
+                self.run_logged(command, **kwargs)
+
+        def drive_worker(command, *, input, **kwargs):
+            self.assertEqual(command[:2], [sys.executable, '-c'])
+            self.assertNotIn(key['private_key'], str(command))
+            self.assertIn(key['private_key'], input)
+            capture = io.StringIO()
+            with patch.object(sys, 'stdin', io.StringIO(input)), contextlib.redirect_stdout(capture):
+                exec(compile(command[2], '<Kaggle Drive worker>', 'exec'), {})
+            return SimpleNamespace(returncode=0, stdout=capture.getvalue())
+
+        def get_secret(label):
+            if label == 'missing-secret':
+                raise KeyError(label)
+            secret_names.append(label)
+            return json.dumps(key)
+
+        def credentials_from_info(info, *, scopes):
+            self.assertEqual(info['private_key'], key['private_key'])
+            self.assertEqual(info['token_uri'], 'https://oauth2.googleapis.com/token')
+            self.assertEqual(scopes, ['https://www.googleapis.com/auth/drive.readonly'])
+            return 'credentials'
+
+        def get(url, *, params, stream=False, headers=None, **kwargs):
+            if stream:
+                requested.append(url.rsplit('/', 1)[-1])
+                self.assertEqual(params, {'alt': 'media', 'supportsAllDrives': 'true'})
+                if url.endswith('/zip-id'):
+                    self.assertEqual(headers, {'X-Goog-Drive-Resource-Keys': 'zip-id/resource'})
+                    content = zip_path.read_bytes()
+                else:
+                    self.assertTrue(url.endswith('/video-id'))
+                    content = video.read_bytes()
+                return contextlib.nullcontext(SimpleNamespace(raise_for_status=lambda: None,
+                                                              iter_content=lambda **_: [content]))
+            query = params['q']
+            self.assertTrue(query.startswith('trashed = false and '))
+            if "name = 'SubLens'" in query:
+                if not params.get('pageToken'):
+                    page = {'nextPageToken': 'second-page', 'files': []}
+                else:
+                    self.assertEqual(params['pageToken'], 'second-page')
+                    page = {'files': [{'id': 'parent-id', 'name': 'SubLens'}]}
+            elif "name = 'Phim d\\'Azur'" in query:
+                self.assertIn("'parent-id' in parents", query)
+                page = {'files': [{'id': 'folder-id', 'name': "Phim d'Azur", 'mimeType': folder_type}]}
+            elif "'folder-id' in parents" in query:
+                page = {'files': folder_items}
+            else:
+                page = {'files': []}
+            return contextlib.nullcontext(SimpleNamespace(raise_for_status=lambda: None, json=lambda: page))
+
+        secrets = ModuleType('kaggle_secrets')
+        secrets.UserSecretsClient = lambda: SimpleNamespace(get_secret=get_secret)
+        transport = ModuleType('google.auth.transport.requests')
+        transport.AuthorizedSession = lambda _: contextlib.nullcontext(SimpleNamespace(get=get))
+        oauth2 = ModuleType('google.oauth2')
+        oauth2.service_account = SimpleNamespace(Credentials=SimpleNamespace(from_service_account_info=credentials_from_info))
+        env = {'WORK_ROOT': self.root, 'OCR_PYTHON': sys.executable, 'OCR_ENV': dict(os.environ),
+               'run_logged': logged, 'uv': ['uv'], 'uv_env': {}}
+        with patch.dict(sys.modules, {'google.colab': None, 'kaggle_secrets': secrets,
+                                     'google.auth.transport.requests': transport, 'google.oauth2': oauth2}), \
+                patch('subprocess.run', side_effect=drive_worker), contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaisesRegex(ValueError, 'thêm tệp bằng Add Input'):
+                self.exec_cell(2, env, platform='kaggle', bundle_source='Google Drive',
+                               drive_bundle_folder=remote_folder, kaggle_drive_secret='missing-secret')
+            with self.assertRaisesRegex(ValueError, 'Không tìm thấy thư mục Drive'):
+                self.exec_cell(2, env, platform='kaggle', bundle_source='Google Drive', drive_bundle_folder='missing')
+            self.exec_cell(2, env, platform='kaggle', bundle_source='Google Drive', drive_bundle_folder=remote_folder)
+            self.assertEqual(env['job']['video']['name'], video.name)
+            self.assertTrue((env['workspace'] / 'models/PP-OCRv6_rec_tiny.onnx').is_file())
+            self.exec_cell(3, env, platform='kaggle', video_source='Google Drive',
+                           drive_video_folder=remote_folder, episode_list='Tập 01')
+            self.assertEqual(env['video'].read_bytes(), video.read_bytes())
+            self.assertEqual(env['video'].name, video.name)
+            self.addCleanup(env['single_video_cache'].cleanup)
+
+            folder_items.append({'id': 'other-zip', 'name': 'sublens_kaggle_other.zip'})
+            with self.assertRaisesRegex(ValueError, 'nhiều gói ZIP'):
+                env['select_drive_bundle'](remote_folder, '')
+            self.assertEqual(env['select_drive_bundle'](remote_folder, zip_path.name)['id'], 'zip-id')
+
+        self.assertEqual(requested, ['zip-id', 'video-id'])
+        self.assertEqual(set(secret_names), {'SUBLENS_DRIVE_SERVICE_ACCOUNT'})
+        self.assertEqual(installed, ['google-auth[requests]==2.47.0'] * 2)
+        self.assertNotIn(key['private_key'], output.getvalue())
+        self.assertFalse(list(self.root.glob('sublens_drive_*')))
+
+    def test_kaggle_scans_inputs_and_exports_importable_results_without_colab(self):
+        import cv2
+        import numpy as np
+        from subocr.colab import export_bundle, load_result
+        from subocr.core import Settings
+
+        inputs = self.root / 'kaggle/input'
+        dataset = inputs / 'dataset'
+        dataset.mkdir(parents=True)
+        videos = [dataset / 'Tập 1.mp4', dataset / 'Tập 2.mp4']
+        for color, video in enumerate(videos):
+            writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*'mp4v'), 10, (320, 100))
+            self.assertTrue(writer.isOpened())
+            try:
+                for _ in range(5):
+                    writer.write(np.full((100, 320, 3), color, dtype=np.uint8))
+            finally:
+                writer.release()
+
+        exported = export_bundle(self.root, videos[0], Settings((0, 60, 320, 40), 'en', model_size='tiny'),
+                                 320, 100, .5, reusable=True, platform='kaggle')
+        bundle, = exported.glob('*.zip')
+        self.assertEqual(bundle.name, 'sublens_kaggle_Tập 1.zip')
+        self.assertEqual((exported / 'SubLens_Kaggle.ipynb').read_bytes(),
+                         (ROOT / 'colab/SubLens_Kaggle.ipynb').read_bytes())
+        kaggle_bundle = dataset / bundle.name
+        shutil.copyfile(bundle, kaggle_bundle)
+        output_dir = self.root / 'kaggle/working/SubLens'
+        env = {'WORK_ROOT': self.root, 'KAGGLE_INPUT': inputs,
+               'KAGGLE_OUTPUT': output_dir, 'OCR_PYTHON': sys.executable, 'OCR_DEVICE': 'CPU',
+               'OCR_ENV': dict(os.environ), 'run_logged': self.run_logged}
+        with patch.dict(sys.modules, {'google.colab': None, 'kaggle_secrets': None}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.exec_cell(2, env, platform='kaggle', drive_bundle_folder='old folder')
+            self.exec_cell(3, env, platform='kaggle', kaggle_video_path='dataset/Tập 1.mp4',
+                           drive_video_folder='old folder')
+            self.assertEqual(env['video'], videos[0])
+            self.exec_cell(4, env, platform='kaggle')
+            self.exec_cell(5, env, platform='kaggle')
+            single_zip, = output_dir.rglob('*.zip')
+            self.assertEqual(load_result(single_zip, videos[0])[3], 'cpu')
+
+            with zipfile.ZipFile(kaggle_bundle) as archive:
+                archive.extractall(dataset)
+            with self.assertRaisesRegex(ValueError, '2 gói'):
+                self.exec_cell(2, env, platform='kaggle')
+            self.exec_cell(2, env, platform='kaggle', kaggle_bundle_path=str(dataset))
+            self.exec_cell(3, env, platform='kaggle', kaggle_video_path='dataset', episode_list='Tập 2 | thiếu | Tập 1')
+            self.exec_cell(4, env, platform='kaggle')
+            self.exec_cell(5, env, platform='kaggle', redownload_batch=True)
+
+        self.assertFalse(env['copy_from_drive'])
+        self.assertEqual([path.stem for path in env['batch_downloads']], ['Tập 2', 'Tập 1'])
+        for path, video in zip(env['batch_downloads'], reversed(videos)):
+            self.assertTrue(path.is_relative_to(output_dir))
+            self.assertEqual(load_result(path, video)[3], 'cpu')
+        self.assertIn('thiếu', env['batch_error_report'].read_text(encoding='utf-8-sig'))
+        combined_zip, = output_dir.rglob('sublens_ket_qua_danh_sach.zip')
+        with zipfile.ZipFile(combined_zip) as archive:
+            self.assertEqual(archive.namelist(), ['Tập 2.zip', 'Tập 1.zip', 'sublens_video_loi.txt'])
+        self.assertTrue(single_zip.is_file())
 
 
 if __name__ == '__main__':

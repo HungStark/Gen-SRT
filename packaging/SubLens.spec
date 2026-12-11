@@ -7,6 +7,7 @@ sources = ['subocr/__init__.py', 'subocr/core.py', 'subocr/video.py',
 datas = [(str(root / name), str(Path(name).parent)) for name in sources]
 datas += [(str(root / 'assets'), 'assets'),
           (str(root / 'colab/SubLens_Colab.ipynb'), 'colab'),
+          (str(root / 'colab/SubLens_Kaggle.ipynb'), 'colab'),
           (str(root / 'accepted_words.txt'), '.'), (str(root / 'README.md'), '.')]
 datas += [(str(path), 'models') for path in sorted((root / 'models').glob('PP-OCRv6_*.onnx'))]
 datas += collect_data_files('rapidocr', includes=['**/*.yaml', '**/*.txt', '**/*.ttf'])

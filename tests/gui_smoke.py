@@ -91,7 +91,9 @@ def run():
     window.resize(1200, 760)
     window.show()
     app.processEvents()
+    assert not window.split_video_action.isEnabled()
     window.open_video('test_artifacts/demo_dual.mp4')
+    assert not window.split_video_action.isEnabled()
     assert window.video_path and window.language.currentData() == 'zh'
     assert not hasattr(window, 'reference_enabled')
     window.slider.setValue(800)
@@ -106,10 +108,12 @@ def run():
     window.preview()
     wait_job(app, window)
     assert window.preview_bands and window.line_picker.count() == 1, window.log.toPlainText()
+    assert window.split_video_action.isEnabled()
     window.slider.setValue(1000)
     item = window.line_picker.item(0)
     item.setCheckState(Qt.Unchecked)
     assert not window.preview_bands
+    assert not window.split_video_action.isEnabled()
     item.setCheckState(Qt.Checked)
     assert window.preview_bands
     assert window.settings().interval == .5 and window.settings().algorithm == 'adaptive'
@@ -128,6 +132,7 @@ def run():
     check_playback_and_range(app, window)
     window.language.setCurrentIndex(1)
     assert not window.preview_bands
+    assert not window.split_video_action.isEnabled()
     window.slider.setValue(800)
     window.preview()
     wait_job(app, window)

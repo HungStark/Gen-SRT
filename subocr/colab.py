@@ -1,4 +1,4 @@
-"""Portable Colab jobs and validated results; no Qt or network dependencies."""
+"""Portable OCR jobs and validated results for Colab and Kaggle."""
 from __future__ import annotations
 
 from dataclasses import asdict, fields
@@ -52,8 +52,8 @@ def read_result_data(path):
                        if not info.is_dir() and info.filename.lower().endswith('.sublens.json')]
             if not results:
                 if 'job.json' in archive.namelist():
-                    raise ValueError('Đây là gói dùng để chạy OCR. Chọn ZIP kết quả từ Colab hoặc tệp .sublens.json bên trong.')
-                raise ValueError('ZIP không chứa tệp kết quả .sublens.json. Chọn ZIP tải từ ô 5 trên Colab.')
+                    raise ValueError('Đây là gói dùng để chạy OCR. Chọn ZIP kết quả hoặc tệp .sublens.json bên trong.')
+                raise ValueError('ZIP không chứa tệp kết quả .sublens.json. Chọn ZIP kết quả do notebook xuất.')
             if len(results) != 1:
                 raise ValueError('ZIP có nhiều tệp JSON kết quả. Giải nén và chọn JSON của video cần nhập.')
             info = results[0]
@@ -87,11 +87,11 @@ def _number(value, name, low, high):
 
 def validate_job(data):
     if not isinstance(data, dict) or data.get('schema') != SCHEMA or data.get('kind') != 'sublens-colab-job':
-        raise ValueError('Gói Colab không đúng định dạng hoặc phiên bản.')
+        raise ValueError('Gói SubLens không đúng định dạng hoặc phiên bản.')
     if not isinstance(data.get('job_id'), str) or not data['job_id']:
-        raise ValueError('Thiếu mã tác vụ Colab.')
+        raise ValueError('Thiếu mã tác vụ SubLens.')
     if type(data.get('reusable', False)) is not bool:
-        raise ValueError('Chế độ dùng lại gói Colab không hợp lệ.')
+        raise ValueError('Chế độ dùng lại gói SubLens không hợp lệ.')
     video = data.get('video')
     if not isinstance(video, dict) or not isinstance(video.get('name'), str):
         raise ValueError('Thiếu thông tin video.')
@@ -165,7 +165,7 @@ def verify_video(job, path):
         return actual
     actual = video_identity(path)
     if any(actual[key] != job['video'][key] for key in actual):
-        raise VideoMismatchError('Video không khớp gói Colab. Chọn đúng tệp gốc, chưa cắt hoặc chuyển mã.')
+        raise VideoMismatchError('Video không khớp gói SubLens. Chọn đúng tệp gốc, chưa cắt hoặc chuyển mã.')
 
 
 def video_metadata(path):
@@ -191,7 +191,10 @@ def bind_video_job(job, path):
     return bound
 
 
-def export_bundle(parent, video_path, cfg, width, height, duration, reusable=False):
+def export_bundle(parent, video_path, cfg, width, height, duration, reusable=False, *, platform='colab'):
+    if platform not in ('colab', 'kaggle'):
+        raise ValueError('Chọn Colab hoặc Kaggle để xuất gói.')
+    platform_name = platform.title()
     video_path = Path(video_path)
     job = {'schema': SCHEMA, 'kind': 'sublens-colab-job', 'job_id': uuid.uuid4().hex,
            'video': {'name': video_path.name, 'width': width, 'height': height,
@@ -200,12 +203,27 @@ def export_bundle(parent, video_path, cfg, width, height, duration, reusable=Fal
     job['settings'] = asdict(validate_job(job))
     model_paths(cfg.model_size)  # Verify the selected weights before exporting.
     sources = [*SOURCE_FILES, *model_files(cfg.model_size)]
-    notebook = ROOT / 'colab/SubLens_Colab.ipynb'
+    notebook = ROOT / 'colab' / f'SubLens_{platform_name}.ipynb'
     for source in [*(ROOT / name for name in sources), notebook]:
         if not source.is_file():
             raise ValueError(f'Thiếu tệp {source.name}. Cập nhật dự án hoặc chạy setup.bat để tải mô hình.')
-    folder = Path(parent) / f'SubLens_Colab_{job["job_id"][:8]}'
-    archive_name = f'sublens_colab_{video_path.stem}.zip'
+    folder = Path(parent) / f'SubLens_{platform_name}_{job["job_id"][:8]}'
+    archive_name = f'sublens_{platform}_{video_path.stem}.zip'
+    if platform == 'kaggle':
+        guide = (
+            'Bật Internet trong Session options. Nếu dùng GPU, chọn GPU NVIDIA trong Accelerator.\n'
+            'Thêm gói và video bằng Add Input. Giữ nguồn Kaggle Input ở ô 2 và ô 3 để chạy không cần Secret.\n'
+            'Điền kaggle_bundle_path nếu có nhiều gói. Điền đường dẫn video hoặc thư mục ở kaggle_video_path.\n'
+            'Nếu chọn nguồn Google Drive, bật Google Drive API và chia sẻ thư mục cho tài khoản dịch vụ với quyền Người xem.\n'
+            'Lưu khóa JSON vào Kaggle Secrets, cấp quyền cho notebook và điền tên Secret vào kaggle_drive_secret ở ô 2.\n'
+            'Điền tên thư mục và tên ZIP ở drive_bundle_folder và drive_bundle_name. Ở ô 3, điền drive_video_folder và episode_list.\n'
+            'Tải kết quả trong Output > SubLens.\n\n')
+    else:
+        guide = (
+            'Chọn thiết bị trong Runtime > Change runtime type. Lưu gói ZIP vào Google Drive.\n'
+            'Ở ô 2, điền drive_bundle_path bằng đường dẫn đầy đủ hoặc đường dẫn tính từ My Drive.\n'
+            'Ở ô 3, tải video lên hoặc chọn Google Drive và điền drive_folder_path cùng episode_list (ví dụ 1 | 2 | 3).\n'
+            'Có thể lưu kết quả vào MyDrive/SubLens.\n\n')
     folder.mkdir()
     try:
         with zipfile.ZipFile(folder / archive_name, 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -214,19 +232,15 @@ def export_bundle(parent, video_path, cfg, width, height, duration, reusable=Fal
                 archive.write(ROOT / name, name)
         shutil.copyfile(notebook, folder / notebook.name)
         (folder / 'HUONG_DAN.txt').write_text(
-            '1. Mở https://colab.research.google.com/ và tải notebook SubLens_Colab.ipynb lên.\n'
-            '2. Chọn T4 GPU hoặc CPU trong Runtime > Change runtime type, chọn cùng thiết bị ở ô 0 rồi chạy lần lượt các ô.\n'
-            f'3. Khi được hỏi, tải {archive_name} lên. Video gốc tải riêng hoặc chọn từ Google Drive.\n'
-            'Với Google Drive, nhập thư mục ở drive_folder_path và tên các tập ở episode_list (ví dụ 1 | 2 | 3) trong ô 3.\n'
-            'Nhập tên tệp có hoặc không có phần mở rộng. Notebook dùng tên từng tập để đặt tên kết quả.\n'
+            f'Mở {notebook.name} trên {platform_name}. Chọn CPU hoặc GPU ở ô 0 theo thiết bị của phiên.\n'
+            f'Gói {archive_name} chứa cấu hình, mã quét và model. Chuẩn bị video riêng.\n\n'
+            + guide
             + (f'Gói dùng lại: chọn bất kỳ video {width} × {height} có cùng vùng sub/ngôn ngữ/bộ lọc.\n'
-               'Ô 4 quét lần lượt, gửi ZIP của từng video và gửi sublens_video_loi.txt nếu có lỗi.\n'
-               'Bật redownload_batch ở ô 5 để tải lại toàn bộ trong một ZIP.\n'
+               'Ô 4 quét lần lượt, xuất ZIP từng video và tạo sublens_video_loi.txt nếu có lỗi.\n'
+               'Bật redownload_batch ở ô 5 để gom kết quả vào một ZIP.\n'
                if reusable else f'Video gốc: {video_path.name}\n') +
-            '4. Ô 4 lưu kết quả vào MyDrive/SubLens nếu bật lưu Drive. Tên kết quả lấy từ tên tệp video.\n'
-            '5. Khi quét một video, ô 5 tải ZIP gồm JSON và SRT. Mở đúng video trong app, chọn Colab GPU > Nhập kết quả rồi chọn ZIP hoặc JSON.\n'
-            'Gói không chứa video. Video sẽ được xử lý trên máy chủ Google khi bạn tải/chọn nó.\n'
-            'Giữ notebook mở khi chạy. Colab có thể ngắt phiên; lưu kết quả về Drive nếu cần.\n',
+            'Khi quét một video, chạy đến ô 5 để lấy ZIP gồm JSON và SRT.\n'
+            f'Mở đúng video trong app, chọn {platform_name} GPU > Nhập kết quả rồi chọn ZIP của video đó hoặc JSON.\n',
             encoding='utf-8-sig')
     except Exception:
         # Only remove the three files created by this call, never an existing directory tree.
@@ -291,7 +305,7 @@ def load_result(path, video_path):
     except VideoMismatchError as error:
         raise ValueError(f'Kết quả được tạo từ video: {data["job"]["video"]["name"]}\n'
                          f'Video đang mở: {Path(video_path).name}\n'
-                         'Dữ liệu video không khớp. Mở đúng tệp đã đưa lên Colab, chưa cắt hoặc chuyển mã. '
+                         'Dữ liệu video không khớp. Mở đúng tệp đã quét bằng notebook, chưa cắt hoặc chuyển mã. '
                          'Tên thư mục kết quả chỉ để đặt tên; đổi tên tệp không ảnh hưởng việc đối chiếu.') from error
     return cfg, cues, stats, data['device']
 

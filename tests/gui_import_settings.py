@@ -45,10 +45,10 @@ with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
     with zipfile.ZipFile(archive_path, 'w') as archive:
         archive.write(path, 'Video/result.sublens.json')
 
-    def import_path(value, response=QMessageBox.Yes):
+    def import_path(value, response=QMessageBox.Yes, *, platform='colab'):
         with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(value), '')), \
                 patch.object(QMessageBox, 'question', return_value=response):
-            window.import_colab()
+            getattr(window, f'{platform}_import_action').trigger()
 
     import_path(archive_path)
     assert asdict(window.settings()) == asdict(cfg), (window.settings(), cfg)
@@ -83,11 +83,18 @@ with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
     # No additional preview is required to re-export the restored locked positions.
     with patch.object(QFileDialog, 'getExistingDirectory', return_value=str(folder)), \
             patch.object(QMessageBox, 'information'):
-        window.export_colab()
-    bundle, = folder.glob('SubLens_Colab_*')
-    with zipfile.ZipFile(bundle / 'sublens_colab_demo_en.zip') as archive:
-        exported = validate_job(json.loads(archive.read('job.json')))
-    assert asdict(exported) == asdict(cfg)
+        window.colab_export_action.trigger()
+        window.kaggle_export_action.trigger()
+        window.kaggle_reusable_action.trigger()
+    for platform, reusable in [('Colab', [False]), ('Kaggle', [False, True])]:
+        exported_modes = []
+        for bundle in folder.glob(f'SubLens_{platform}_*'):
+            assert (bundle / f'SubLens_{platform}.ipynb').is_file()
+            with zipfile.ZipFile(bundle / f'sublens_{platform.lower()}_demo_en.zip') as archive:
+                job_data = json.loads(archive.read('job.json'))
+            assert asdict(validate_job(job_data)) == asdict(cfg)
+            exported_modes.append(job_data['reusable'])
+        assert sorted(exported_modes) == reusable
 
     # A canceled replacement does not change settings or results.
     disabled = replace(cfg, roi=(30, 350, 880, 170), language='zh', color=None,
@@ -100,8 +107,9 @@ with tempfile.TemporaryDirectory(dir=artifacts) as temporary:
     assert window.cues == cues
 
     # Plain JSON and disabled filters reset previous enabled values, including a 0 threshold.
-    import_path(path)
+    import_path(path, platform='kaggle')
     assert asdict(window.settings()) == asdict(disabled)
+    assert 'kết quả Kaggle' in window.log.toPlainText()
     assert not window.color_check.isChecked() and window.selected_color is None
     assert not window.brightness_check.isChecked()
     assert not window.centered_subtitles_check.isChecked()

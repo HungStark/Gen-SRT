@@ -18,6 +18,14 @@ Tất cả phần được ghép trực tiếp thành **một video dài**, **kh
 
 Kết quả nằm trong thư mục mới `Ghep_nhanh_<thời gian>_<mã>/`, gồm `video_ghep.mp4`, `ket_qua_ghep_nhanh.json` ghi thứ tự/tệp nguồn và `join.log`. Các tệp nguồn được giữ nguyên; hủy hoặc lỗi không xuất tệp đang làm dở. Công cụ này thay mục **Đưa video về cùng kích thước**. FFmpeg đi kèm bản Windows, không cần cài riêng. Công cụ ghép từng phần tối đa 20 phút bên dưới vẫn hoạt động.
 
+## Cắt video thành các phần 30 phút
+
+Mở video trong SubLens, khoanh vùng phụ đề và bấm **Đọc thử khung hình** ở chỗ có chữ. Sau khi OCR giữ được dòng phụ đề, chọn **Công cụ → Cắt video thành các phần 30 phút…** rồi chọn thư mục lưu. Công cụ xét toàn bộ vùng khoanh tại mốc 30 phút của mỗi phần. Nếu có phụ đề, app lùi mốc về đầu câu để cả câu nằm trong phần kế tiếp. Phần cuối chứa thời lượng còn lại.
+
+Kết quả là các tệp `Phan_001.mp4`, `Phan_002.mp4`… trong một thư mục mới. Công cụ mã hóa hình H.264 và âm thanh AAC để cắt theo khung hình. Phụ đề in trên video đi cùng hình. Khi bấm **Dừng**, các phần đã xuất được giữ trong thư mục kết quả.
+
+Bấm **Tìm mốc cắt** để kiểm tra phụ đề và tạo danh sách mốc. Chọn một mốc để xem khung hình tại đó. Nhấn **←** để lùi hoặc **→** để tiến từng **0,1 giây**. Mốc chỉnh tay có thể làm phần liền kề dài hơn 30 phút. Bấm **Xuất các phần** để cắt theo các mốc đã duyệt.
+
 ## Chuyển video từ H.265 sang H.264
 
 Vào **Công cụ → Chuyển video từ H.265 sang H.264…**, chọn một hoặc nhiều video, chọn **MP4** hoặc **MKV**, chọn thư mục lưu rồi bấm **Chuyển sang H.264**. Công cụ giữ độ phân giải, hướng xoay và thời gian khung hình, kể cả video có tốc độ khung hình thay đổi. Tệp đã là H.264 hoặc codec khác được bỏ qua và ghi vào báo cáo; video nguồn không thay đổi.
@@ -36,30 +44,42 @@ Nếu cần đổi hình, app giữ tỉ lệ, phóng/thu để phủ đủ hai 
 
 Kết quả ở thư mục mới `Ghep_video_<thời gian>_<mã>/`, đánh số `Phan_001`, `Phan_002`… Tệp `ket_qua_ghep_video.json` ghi video nguồn của mỗi phần, kích thước/thời lượng thực tế và trạng thái hoàn thành; `join.log` ghi xử lý/lỗi. App kiểm tra thời lượng sau khi ghép: nếu mã hóa làm dư giới hạn, nguyên video cuối chuyển sang phần sau. Video nguồn không thay đổi. Có thể dừng; các phần đã hoàn thành vẫn được giữ, tệp đang làm dở không được đưa vào kết quả.
 
-## Quét trên Colab
+## Quét trên Colab và Kaggle
 
-Luồng cục bộ qua `app.py` / `start.bat` và nút **Đọc cả video** chạy trên máy với CPU/GPU theo Tùy chọn. Colab là một lựa chọn riêng trong menu **Colab GPU** ở hàng chọn video.
+Luồng cục bộ qua `app.py` / `start.bat` và nút **Đọc cả video** chạy trên máy với CPU/GPU theo Tùy chọn. Ở hàng chọn video, **Colab GPU** và **Kaggle GPU** có mục xuất gói và nhập kết quả riêng.
+
+### Chạy trên Colab
 
 1. Mở video, khoanh vùng, chọn ngôn ngữ và tùy chọn như bình thường. Nếu bật khóa dòng, đọc thử trước; hoặc tắt khóa dòng trong Tùy chọn.
 2. Chọn **Colab GPU → 1. Xuất gói chạy Colab…**, chọn thư mục lưu. App tạo thư mục `SubLens_Colab_<mã>` có `sublens_colab_<tênvideo>.zip`, `SubLens_Colab.ipynb` và `HUONG_DAN.txt`. Tên gói dùng tên video bỏ phần mở rộng: `Phim tập 01.mp4` → `sublens_colab_Phim tập 01.zip`. Gói chứa mã quét, cấu hình và mô hình tiếng Anh nếu cần; video tải riêng.
 3. Mở [Google Colab](https://colab.research.google.com/), chọn **Upload notebook**, mở `SubLens_Colab.ipynb`. Trong **Runtime → Change runtime type**, chọn **T4 GPU** hoặc **CPU** rồi chọn thiết bị tương ứng ở **ô 0**. Chạy lần lượt từ ô 0. PP-OCRv6 trong SubLens chưa hỗ trợ TPU.
-4. Ở ô 2, tải gói `sublens_colab_<tênvideo>.zip` lên. Ở ô 3, chọn **Google Drive** rồi nhập thư mục vào `drive_folder_path` và tên tệp video vào `episode_list`, có thể bỏ phần mở rộng. Chọn **Tải lên** nếu muốn lấy video từ máy. Nên dùng Drive cho video lớn. Không cắt/chuyển mã video sau khi xuất gói. Notebook kiểm tra dung lượng và dấu vân tay lấy mẫu đầu/giữa/cuối tệp, cho phép đổi tên tệp.
+4. Lưu gói `sublens_colab_<tênvideo>.zip` vào Google Drive. Ở ô 2, điền `drive_bundle_path` bằng đường dẫn đầy đủ (ví dụ `/content/drive/MyDrive/SubLens/sublens_colab_Tap01.zip`) hoặc đường dẫn tính từ My Drive (`SubLens/sublens_colab_Tap01.zip`). Chấp nhận kết nối Drive nếu Colab hỏi. Ở ô 3, chọn **Google Drive** rồi nhập thư mục vào `drive_folder_path` và tên tệp video vào `episode_list`, có thể bỏ phần mở rộng. Chọn **Tải lên** nếu muốn lấy video từ máy. Nên dùng Drive cho video lớn. Không cắt/chuyển mã video sau khi xuất gói. Notebook kiểm tra dung lượng và dấu vân tay lấy mẫu đầu/giữa/cuối tệp, cho phép đổi tên tệp.
 5. Ô 4 chạy OCR bằng thiết bị đã chọn và hiển thị tiến trình. Mặc định sao chép video Drive sang ổ tạm trước khi quét và lưu thư mục kết quả dưới `MyDrive/SubLens/`. Nếu tên thư mục trùng, notebook thêm `(2)`, `(3)`… để giữ kết quả cũ. Có thể tắt hai tùy chọn này trong notebook. Ô 5 tải ZIP chứa JSON và SRT. Tên tệp video được dùng cho thư mục kết quả, ZIP, `.sublens.json` và `.srt`.
 6. Trong app, mở đúng video đã quét rồi chọn **Colab GPU → 2. Nhập kết quả Colab…**. Có thể chọn trực tiếp ZIP kết quả tải từ ô 5 hoặc tệp `.sublens.json` đã giải nén. App tự đọc JSON bên trong ZIP, kể cả khi thư mục kết quả có tên tự đặt. Nội dung, thời gian và độ tin cậy được đưa vào bảng để sửa/xóa/gộp/hoàn tác và xuất SRT. App từ chối kết quả sai video hoặc sai định dạng, hỏi trước khi thay danh sách đang có. Gói xuất để chạy OCR và ZIP kết quả là hai tệp khác nhau; hãy chọn ZIP kết quả ở bước này.
 
 Muốn **một gói dùng cho nhiều video**, chọn **Colab GPU → Xuất gói dùng cho nhiều video…** sau khi chọn vùng sub trên một video mẫu. Tên gói vẫn là `sublens_colab_<tênvideo mẫu>.zip`, nhưng cho phép chọn video khác cùng chiều rộng/cao khung hình. Vùng sub, ngôn ngữ, khóa dòng và bộ lọc được dùng chung, nên các video cần có bố cục phụ đề tương ứng. Nếu bố cục hoặc kích thước khác, hãy xuất gói phù hợp khác.
 
-Trên Colab, tải gói dùng chung một lần ở ô 2. Tại ô 3, chọn **Tải lên** để chọn nhiều tệp cùng lúc. Với **Google Drive**, nhập thư mục chung, ví dụ `/content/drive/MyDrive/video/`, vào `drive_folder_path`. Nhập các tên tập vào `episode_list`, ví dụ `1 | 2 | 3` cho các tệp `1.mp4`, `2.mkv`, `3.mp4`. Nếu nhiều tệp có cùng tên tập, nhập cả phần mở rộng để chọn đúng tệp. Chạy ô 4 để quét và tải từng ZIP theo thứ tự danh sách. Nếu có lỗi, notebook chuyển sang video kế tiếp và gửi tệp `sublens_video_loi.txt` khi chạy xong. Có thể bật `redownload_batch` ở ô 5 để tải lại tất cả trong một ZIP. Khi nhập vào app, mở đúng video rồi chọn ZIP tương ứng.
+Trên Colab, mở gói dùng chung từ Drive một lần ở ô 2. Tại ô 3, chọn **Tải lên** để chọn nhiều tệp cùng lúc. Với **Google Drive**, nhập thư mục chung, ví dụ `/content/drive/MyDrive/video/`, vào `drive_folder_path`. Nhập các tên tập vào `episode_list`, ví dụ `1 | 2 | 3` cho các tệp `1.mp4`, `2.mkv`, `3.mp4`. Nếu nhiều tệp có cùng tên tập, nhập cả phần mở rộng để chọn đúng tệp. Chạy ô 4 để quét và tải từng ZIP theo thứ tự danh sách. Nếu có lỗi, notebook chuyển sang video kế tiếp và gửi tệp `sublens_video_loi.txt` khi chạy xong. Có thể bật `redownload_batch` ở ô 5 để tải lại tất cả trong một ZIP. Khi nhập vào app, mở đúng video rồi chọn ZIP tương ứng.
 
-Colab xử lý video trên máy chủ Google. Ô 1 tạo môi trường Python 3.12 riêng bằng uv trong `/content/sublens_runtime_py312`, cài `rapidocr==3.10.0` và ONNX Runtime 1.23.2 cho CPU hoặc GPU. Chế độ GPU cài thêm CUDA/cuDNN và kiểm tra CUDA trên phiên OCR thực tế trước khi quét. Ô 4 dùng cặp model phát hiện và nhận dạng PP-OCRv6 đã chọn khi xuất gói. Nếu đổi thiết bị ở ô 0, chạy lại ô 1.
+### Chạy trên Kaggle
+
+1. Trong app, chọn **Kaggle GPU → 1. Xuất gói chạy Kaggle…** hoặc **Xuất gói dùng cho nhiều video…**. Thư mục xuất `SubLens_Kaggle_<mã>` có `SubLens_Kaggle.ipynb`, gói `sublens_kaggle_<tênvideo>.zip` và `HUONG_DAN.txt`.
+2. Import `SubLens_Kaggle.ipynb` vào Kaggle. Bật **Internet** trong **Session options** và chọn GPU NVIDIA trong **Accelerator** nếu dùng `GPU` ở ô 0. [Tài liệu Kaggle Notebooks](https://www.kaggle.com/docs/notebooks)
+3. Dùng **Add Input** để thêm ZIP và video. Giữ `bundle_source` ở ô 2 và `video_source` ở ô 3 là `"Kaggle Input"`. Ô 2 tự tìm nếu Input chỉ có một gói SubLens, kể cả gói đã được Kaggle giải nén. Nếu có nhiều gói, điền đường dẫn ở `kaggle_bundle_path`. Nguồn này chạy không cần Kaggle Secrets. [Tài liệu Kaggle Datasets](https://www.kaggle.com/docs/datasets)
+4. Ở ô 3, điền đường dẫn video hoặc thư mục trong Input vào `kaggle_video_path`. Nếu chọn thư mục, có thể dùng `episode_list` để chọn và sắp xếp các tập, ví dụ `1.mp4 | 2.mkv`. Với gói dùng lại, để trống danh sách để quét tất cả video trong thư mục theo thứ tự tên.
+5. Chạy ô 4 để quét. Với một video, chạy thêm ô 5 để đóng ZIP. Tải ZIP ở **Output → SubLens**, mở đúng video gốc và chọn **Kaggle GPU → 2. Nhập kết quả Kaggle…**.
+
+Để đọc trực tiếp từ Drive, chọn `"Google Drive"` ở ô tương ứng. Bật **Google Drive API**, chia sẻ thư mục với email `client_email` của tài khoản dịch vụ với quyền **Người xem** và thêm khóa JSON vào Kaggle Secrets dưới tên `SUBLENS_DRIVE_SERVICE_ACCOUNT`. Nếu dùng tên Secret khác, sửa `kaggle_drive_secret` ở ô 2. Điền `drive_bundle_folder` và `drive_bundle_name` để mở gói hoặc `drive_video_folder` để chọn video. Nếu thư mục chỉ có một gói SubLens, có thể để trống tên ZIP. [Google Drive API](https://developers.google.com/workspace/drive/api/guides/search-files) · [Khóa tài khoản dịch vụ](https://docs.cloud.google.com/iam/docs/keys-create-delete) · [Kaggle Secrets](https://www.kaggle.com/product-feedback/114053)
+
+Ô 1 tạo môi trường Python 3.12 riêng bằng uv, cài `rapidocr==3.10.0` và ONNX Runtime 1.23.2 cho CPU hoặc GPU. Chế độ GPU cài thêm CUDA/cuDNN và kiểm tra CUDA trên phiên OCR thực tế trước khi quét. Ô 4 dùng cặp model phát hiện và nhận dạng PP-OCRv6 đã chọn khi xuất gói. Nếu đổi thiết bị ở ô 0, chạy lại ô 1.
 
 Các ô chọn tệp/Drive chỉ dùng thư viện chuẩn và công cụ có sẵn của Colab; các bước đọc cấu hình, kiểm tra video và quét chạy trong môi trường OCR riêng. Không thay gói của kernel Colab hoặc môi trường Windows. Notebook kiểm tra CUDA trên phiên OCR thực tế và không tự chuyển sang CPU khi GPU lỗi. Xem [tài liệu CUDA của ONNX Runtime](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html).
 
-Nếu bước cài/quét lỗi, notebook hiện trực tiếp cả stdout và stderr. Nhật ký cài đặt nằm ở `/content/sublens_setup.log`; nhật ký quét nằm tại `ocr.log` trong thư mục kết quả của từng lượt. Khi cập nhật, mở lại app và xuất gói mới để lấy cả notebook lẫn mã quét trong `sublens_colab_<tênvideo>.zip`, rồi tải chúng lên Colab và chạy từ ô 0. Gói cũ trước bản sửa `TextDetector.infer` còn chứa lỗi kiểm tra GPU ở bộ quét, nên phải xuất lại gói .zip.
+Nếu bước cài/quét lỗi, notebook hiện trực tiếp cả stdout và stderr. Nhật ký cài đặt là `/content/sublens_setup.log` trên Colab và `/tmp/sublens_kaggle/sublens_setup.log` trên Kaggle. Nhật ký quét là `ocr.log` trong thư mục kết quả của từng lượt. Khi cập nhật, mở lại app và xuất gói mới để lấy cả notebook lẫn mã quét trong `sublens_colab_<tênvideo>.zip`. Gói cũ trước bản sửa `TextDetector.infer` còn chứa lỗi kiểm tra GPU ở bộ quét, nên phải xuất lại gói ZIP.
 
 GPU và thời lượng phiên Colab không được bảo đảm; giữ notebook mở và tải/lưu kết quả trước khi ngắt phiên. Notebook chưa tiếp tục được một lượt quét bị ngắt. Tổng thời gian còn phụ thuộc tải video, giải mã và khởi tạo GPU; chưa có số đo tăng tốc trên Colab. Xem [giới hạn Colab](https://research.google.com/colaboratory/faq.html).
 
-Notebook nguồn nằm trong `colab/SubLens_Colab.ipynb`; có thể tái tạo bằng `.venv\Scripts\python.exe colab\build_notebook.py`. Để kiểm tra toàn luồng bằng CPU cục bộ (không thay chế độ mặc định của notebook):
+Hai notebook nằm ở `colab/SubLens_Colab.ipynb` và `colab/SubLens_Kaggle.ipynb`. Tạo lại cả hai bằng `.venv\Scripts\python.exe colab\build_notebook.py`. Có thể kiểm tra luồng Colab bằng CPU cục bộ.
 
 ```powershell
 .venv\Scripts\python.exe tests\gui_colab.py

@@ -41,10 +41,10 @@ class Sample:
     duration: float = 0.
 
 
-def frames(path, *, seek_to=0.):
+def frames(path, *, seek_to=0., video_index=None):
     """Use presentation timestamps; never infer VFR timestamps from frame index."""
     with av.open(str(path)) as container:
-        stream = container.streams.video[0]
+        stream = container.streams.video[0] if video_index is None else container.streams[video_index]
         stream.thread_type = 'AUTO'
         origin = None
         if seek_to > 0:
@@ -57,7 +57,7 @@ def frames(path, *, seek_to=0.):
             try:
                 container.seek(math.floor((origin + seek_to) / stream.time_base), stream=stream)
             except av.FFmpegError:
-                yield from frames(path)
+                yield from frames(path, video_index=video_index)
                 return
         last = -1.0
         for frame in container.decode(stream):
@@ -73,9 +73,10 @@ def frames(path, *, seek_to=0.):
             yield time, duration, frame.to_ndarray(format='bgr24')
 
 
-def frames_in_range(path, start, end, nominal, cancel):
+def frames_in_range(path, start, end, nominal, cancel, *, video_index=None):
     previous = None
-    for time, duration, frame in frames(path, seek_to=start):
+    options = {'video_index': video_index} if video_index is not None else {}
+    for time, duration, frame in frames(path, seek_to=start, **options):
         if cancel.is_set():
             raise Cancelled()
         if time < start:
