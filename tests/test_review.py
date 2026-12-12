@@ -68,16 +68,38 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(reviews[1].reasons), 2)
 
     def test_only_immediate_neighbors_are_compared(self):
-        cues = [Cue(i, i + 1, text) for i, text in enumerate([
-            'The film is ready.', 'Students in front, run.', 'The film is ready.'])]
+        cues = [Cue(0, 1, 'The film is ready.'), Cue(1, 1.05, 'Students in front, run.'),
+                Cue(1.05, 2, 'The film is ready.')]
         self.assertEqual(self.levels(cues), ['none', 'none', 'none'])
+
+    def test_duplicate_warning_uses_gap_from_end_to_next_start(self):
+        for start, expected in [(1.009, 'yellow'), (1.1, 'yellow'), (1.101, 'none')]:
+            with self.subTest(start=start):
+                cues = [Cue(0, 1, 'Yes.'), Cue(start, 2, 'YES!')]
+                self.assertEqual(self.levels(cues), [expected, expected])
 
     def test_short_lines_empty_text_and_chinese(self):
         self.assertTrue(similar_content('Yes.', 'YES!'))
         self.assertFalse(similar_content('', ''))
-        self.assertFalse(similar_content('No.', 'Now!'))
+        self.assertFalse(similar_content('!', '?'))
+        self.assertTrue(similar_content('No.', 'Now!'))
         self.assertTrue(similar_content('请所有同学立刻停止军训', '请所有同学立刻停止军训！'))
         self.assertFalse(similar_content('The film is ready.', 'Students in front, run.'))
+
+    def test_edit_budget_uses_shorter_normalized_text_length(self):
+        for first, second, expected in [
+            ('我', '你', True),
+            ('我去这', '你去这', True),
+            ('ab c!', 'ax yd!', False),
+            ('a b c d!', 'abxy', True),
+            ('abcd', 'axyz', False),
+            ('abcd', 'XabcdY', True),
+            ('abcd', 'XabcdYZ', False),
+            ('a' * 30, 'a' * 27 + 'xyz', False),
+        ]:
+            with self.subTest(first=first, second=second):
+                self.assertEqual(similar_content(first, second), expected)
+                self.assertEqual(similar_content(second, first), expected)
 
     def test_short_chinese_ocr_variants_warn_without_merging_or_changing_text(self):
         texts = ['但是总感觉不对劲', '但是总感觉不对动', '但是总感党不对动',
@@ -91,7 +113,7 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(similar_content('嘿光下去问问就是了', '嘿先下去问间就是了'))
         self.assertFalse(similar_content('但是总感觉不对劲', '我们马上离开这里'))
         self.assertFalse(similar_content('但是总感觉不对劲', '但是他根本没离开这里'))
-        self.assertFalse(similar_content('我去这里', '你去这里'))
+        self.assertTrue(similar_content('我去这里', '你去那里'))
         self.assertFalse(similar_content('但是总感觉不对劲', 'a' * 100000))
 
 

@@ -10,6 +10,10 @@ Môi trường đã được cài trong thư mục dự án. Bấm đúp **`star
 
 Khi cần cài lại, cài [uv](https://docs.astral.sh/uv/getting-started/installation/), rồi chạy `setup.bat`. Python 3.12, thư viện và mô hình được tải vào thư mục dự án. Cần mạng lúc cài; sau đó OCR chạy cục bộ. Nếu di chuyển thư mục sang đường dẫn khác, hãy tạo lại môi trường bằng setup.
 
+## Kiểm tra kích thước video trong thư mục
+
+Chọn **Công cụ → Kiểm tra kích thước video trong thư mục…** rồi chọn thư mục. App liệt kê tên tệp và kích thước khung hình **rộng × cao** theo pixel. Các tệp đọc lỗi được đánh dấu trong bảng. Công cụ xem các video nằm trực tiếp trong thư mục đã chọn.
+
 ## Ghép nhanh các phần thành một video dài
 
 Mở **Công cụ → Ghép nhanh thành một video dài…**, chọn các phần cùng kích thước và thông số hình/tiếng, chọn thư mục lưu rồi bấm **Ghép thành một video**. App tự xếp tên theo số: `phan1.mp4`, `phan2.mp4`, …, `phan10.mp4`, kể cả khi chọn tệp theo thứ tự khác. Có tiến trình và nút Dừng.
@@ -134,13 +138,15 @@ Ngoại lệ chữ ngắn: câu chỉ chứa **一** (kể cả lặp lại, kho
 
 **Gộp:** chọn ít nhất hai dòng **liền nhau**, bấm **Gộp đoạn…**. Trong hộp chọn, bấm nội dung của một trong các dòng nguồn rồi bấm **Gộp**. Đoạn mới dùng thời điểm bắt đầu sớm nhất và kết thúc muộn nhất của nhóm, giữ nguyên nội dung được chọn, gồm cả xuống dòng. Khoảng trống giữa các đoạn cũng nằm trong thời gian đoạn gộp. Chọn Hủy để giữ nguyên kết quả.
 
+**Gộp trùng** tự gộp tất cả các nhóm có cảnh báo trùng trong bảng, kể cả khi bạn đang chọn một dòng. Các cặp liền kề cùng khớp được nối thành một nhóm. Mỗi nhóm giữ nội dung của dòng có điểm OCR gốc cao nhất trước khi làm tròn. Nếu bằng điểm, ứng dụng giữ dòng đầu tiên đạt điểm đó. Đoạn gộp bao trùm thời gian của cả nhóm. Rê chuột lên dòng để xem điểm OCR đã giữ. Bấm **Hoàn tác** một lần để khôi phục cả lượt gộp.
+
 **Hoàn tác:** nút Hoàn tác phục hồi thao tác sửa/xóa/gộp gần nhất, tối đa 30 thao tác trong lượt kết quả hiện tại. Ctrl+Z hoạt động khi bảng có focus; khi đang nhập chữ, trình soạn thảo xử lý Ctrl+Z riêng. Một lượt quét thành công mới hoặc mở video mới thay thế danh sách và lịch sử hiện tại.
 
 Màu nền dòng được chọn theo thứ tự ưu tiên **đỏ → cam → vàng**:
 
 - **Đỏ:** điểm OCR gốc dưới **80%**; đúng 80% không thuộc điều kiện này.
 - **Cam:** có từ tiếng Anh nghi sai chính tả, ví dụ `flm`, `frst`, `Offcial`. Chỉ cảnh báo và gợi ý, không tự sửa chữ.
-- **Vàng:** nội dung giống hoặc gần giống dòng ngay trước/sau; cả hai dòng được đánh dấu. So sánh bỏ qua hoa/thường, dấu câu và khoảng trắng; câu dài dùng mức giống ít nhất 90%. Riêng câu có chữ Hán dài 5–7 ký tự cảnh báo khi lệch tối đa 1 ký tự; 8–20 ký tự cảnh báo khi lệch tối đa 2 ký tự (thêm/bớt/thay chữ). Áp dụng cả kết quả nhập từ Colab. Đây là cảnh báo, không tự gộp hoặc thay nội dung.
+- **Vàng** đánh dấu cả hai dòng liền kề khi chúng cách nhau tối đa 0,1 giây và có nội dung giống hoặc gần giống. So sánh bỏ qua hoa/thường, dấu câu và khoảng trắng. Nếu câu ngắn hơn có 1–3 ký tự sau chuẩn hóa, cho phép tối đa 1 lần thêm, bớt hoặc thay ký tự. Từ 4 ký tự trở lên, cho phép tối đa 2 lần. Quy tắc áp dụng cả cho kết quả nhập từ Colab.
 - **Trắng:** không mắc ba điều kiện trên. Điểm cao, cờ cần kiểm tra cũ hoặc đã sửa thủ công không tự làm đổi màu nền.
 
 Rê chuột lên bất kỳ ô nào để xem tất cả lý do, kể cả khi một màu ưu tiên đã che các cảnh báo khác. Màu được tính lại sau khi sửa/xóa/gộp/hoàn tác. Cột tin cậy chuyển thành **Đã sửa** khi sửa/gộp; tooltip giữ điểm OCR gốc để tham khảo. Các lỗi thời gian/chữ rỗng hiển thị bằng chữ đỏ và tooltip lỗi, phải sửa trước khi xuất; không ghi đè quy tắc màu nền. Sau khi xóa/gộp, số thứ tự trong SRT được đánh lại liên tục.

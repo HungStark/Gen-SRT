@@ -53,21 +53,37 @@ def consecutive_rows(rows):
     return len(rows) >= 2 and rows == list(range(rows[0], rows[-1] + 1))
 
 
+def _merged_cue(selected, source):
+    if not source.text.strip():
+        raise ValueError('Đoạn được chọn làm nội dung đang rỗng.')
+    start, end = min(c.start for c in selected), max(c.end for c in selected)
+    if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+        raise ValueError('Thời gian của các đoạn được gộp chưa hợp lệ.')
+    return replace(source, start=start, end=end, edited=True, review=any(c.review for c in selected))
+
+
 def merge_cues(cues, rows, content_row):
     rows = sorted(set(rows))
     if not consecutive_rows(rows) or rows[0] < 0 or rows[-1] >= len(cues):
         raise ValueError('Chọn ít nhất hai đoạn liền nhau để gộp.')
     if content_row not in rows:
         raise ValueError('Chọn nội dung từ một trong các đoạn được gộp.')
-    source = cues[content_row]
-    if not source.text.strip():
-        raise ValueError('Đoạn được chọn làm nội dung đang rỗng.')
-    selected = [cues[row] for row in rows]
-    start, end = min(c.start for c in selected), max(c.end for c in selected)
-    if not math.isfinite(start) or not math.isfinite(end) or end <= start:
-        raise ValueError('Thời gian của các đoạn được gộp chưa hợp lệ.')
-    merged = replace(source, start=start, end=end, edited=True, review=any(c.review for c in selected))
+    merged = _merged_cue(cues[rows[0]:rows[-1] + 1], cues[content_row])
     return [*cues[:rows[0]], merged, *cues[rows[-1] + 1:]]
+
+
+def merge_duplicate_groups(cues, groups):
+    """Merge the ordered ranges from duplicate_groups in one pass."""
+    result = []
+    next_row = 0
+    for group in groups:
+        result.extend(cues[next_row:group.start])
+        selected = cues[group.start:group.stop]
+        best = max(selected, key=lambda cue: cue.confidence)
+        result.append(_merged_cue(selected, best))
+        next_row = group.stop
+    result.extend(cues[next_row:])
+    return result
 
 
 def missing_cues(existing, scanned, min_duration):

@@ -23,8 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 from .core import OcrEngine, Settings, write_srt, timestamp, prepare_ocr_image
-from .editing import parse_time, cue_errors, consecutive_rows, merge_cues, missing_cues
-from .review import EnglishSpellChecker, ACCEPTED_WORDS_PATH, accepted_words, review_rows, confidence_label
+from .editing import parse_time, cue_errors, consecutive_rows, merge_cues, merge_duplicate_groups, missing_cues
+from .review import (EnglishSpellChecker, ACCEPTED_WORDS_PATH, accepted_words, review_rows,
+                     confidence_label, duplicate_groups)
 from .video import extract, Cancelled, ScanStats
 from .colab import (export_bundle, load_result, load_review_candidates, write_result, video_metadata, SCHEMA)
 from .verification import risk_reason, partition_imported, capture_style, release_approved_short_letters
@@ -374,6 +375,9 @@ class MainWindow(QMainWindow):
                                     'QMenuBar::item:selected { background: #e1ece8; }')
         tools_menu.setStyleSheet('QMenu { background: #ffffff; color: #203047; } '
                                 'QMenu::item:selected { background: #167968; color: white; }')
+        self.video_sizes_action = tools_menu.addAction('Kiểm tra kích thước video trong thư mục…')
+        self.video_sizes_action.triggered.connect(self.open_video_sizes_dialog)
+        tools_menu.addSeparator()
         self.single_join_video_action = tools_menu.addAction('Ghép nhanh thành một video dài…')
         self.single_join_video_action.triggered.connect(self.open_single_join_dialog)
         self.join_video_action = tools_menu.addAction('Ghép video theo thứ tự · tối đa 20 phút…')
@@ -556,11 +560,17 @@ class MainWindow(QMainWindow):
         self.merge_button.clicked.connect(self.merge_selected)
         self.undo_button = QPushButton('Hoàn tác')
         self.undo_button.clicked.connect(self.undo)
-        for widget in (self.edit_button, self.delete_button, self.merge_button, self.undo_button):
+        self.auto_merge_button = QPushButton('Gộp trùng')
+        self.auto_merge_button.setToolTip('Gộp tất cả các nhóm trùng trong bảng. Mỗi nhóm giữ nội dung có điểm OCR cao nhất.')
+        self.auto_merge_button.clicked.connect(self.merge_duplicates)
+        edit_actions.setSpacing(4)
+        for widget in (self.edit_button, self.delete_button, self.merge_button, self.undo_button, self.auto_merge_button):
+            widget.setStyleSheet('QPushButton { padding: 7px 5px; }')
             edit_actions.addWidget(widget)
         edit_actions.addStretch()
         right.addLayout(edit_actions)
-        edit_hint = QLabel('Nhấp đúp để sửa · Ctrl+Enter lưu chữ · Shift/Ctrl chọn nhiều đoạn\nGộp: chọn các đoạn liền nhau và chọn một nội dung giữ lại.')
+        edit_hint = QLabel('Nhấp đúp để sửa · Ctrl+Enter lưu chữ · Shift/Ctrl chọn nhiều đoạn\n'
+                           'Gộp trùng tự chọn dòng có điểm OCR cao nhất trong mỗi nhóm trên toàn bảng.')
         edit_hint.setWordWrap(True)
         edit_hint.setObjectName('muted')
         right.addWidget(edit_hint)
@@ -591,7 +601,7 @@ class MainWindow(QMainWindow):
         self.job_controls = [self.open_button, self.options_button, self.canvas, self.slider,
                              self.language, self.preview_button, self.run_button, self.colab_button, self.kaggle_button,
                              self.play_button, self.play_cue_button, self.run_range_button,
-                             self.single_join_video_action, self.join_video_action, self.split_video_action,
+                             self.video_sizes_action, self.single_join_video_action, self.join_video_action, self.split_video_action,
                              self.transcode_video_action, self.options_body]
         self.statusBar().showMessage('Quét 0,5 giây · chia đôi mốc đổi câu đến khoảng 0,1 giây')
         self.update_actions()
@@ -615,6 +625,17 @@ class MainWindow(QMainWindow):
         if self.worker is None:
             from .single_join_ui import SingleJoinVideoDialog
             dialog = SingleJoinVideoDialog(self)
+            dialog.exec()
+            dialog.deleteLater()
+
+    def open_video_sizes_dialog(self):
+        if self.worker is not None:
+            return
+        initial_folder = str(Path(self.video_path).parent) if self.video_path else ''
+        folder = QFileDialog.getExistingDirectory(self, 'Chọn thư mục video', initial_folder)
+        if folder:
+            from .video_sizes_ui import VideoSizesDialog
+            dialog = VideoSizesDialog(folder, self)
             dialog.exec()
             dialog.deleteLater()
 
@@ -1438,6 +1459,7 @@ class MainWindow(QMainWindow):
         self.delete_button.setEnabled(ready and bool(rows))
         self.merge_button.setEnabled(ready and consecutive_rows(rows))
         self.merge_button.setToolTip('Chọn ít nhất hai đoạn liền nhau bằng Shift/Ctrl để gộp.')
+        self.auto_merge_button.setEnabled(ready and len(self.cues) >= 2)
         self.undo_button.setEnabled(ready and bool(self.undo_stack))
         self.review_button.setText(f'Cần kiểm tra ({len(self.review_candidates)})')
         self.review_button.setEnabled(ready and bool(self.review_candidates))
@@ -1476,7 +1498,7 @@ class MainWindow(QMainWindow):
         for row, (cue, review) in enumerate(zip(self.cues, reviews)):
             reasons = [*review.reasons, f'Điểm OCR gốc: {confidence_label(cue.confidence, detailed=True)}.']
             if cue.edited:
-                reasons.append('Nội dung hoặc thời gian đã được sửa thủ công.')
+                reasons.append('Đoạn đã được sửa hoặc gộp.')
             if row in errors:
                 reasons.append('Lỗi cần sửa trước khi xuất: ' + errors[row])
             for col in range(4):
@@ -1570,6 +1592,26 @@ class MainWindow(QMainWindow):
         self.fill_table(selected=rows[0])
         self.statusBar().showMessage(f'Đã gộp {len(rows)} đoạn, giữ nội dung của đoạn {dialog.content_row + 1}.')
 
+    def merge_duplicates(self):
+        if self.worker is not None:
+            return
+        self.commit_editor()
+        groups = list(duplicate_groups(self.cues))
+        if not groups:
+            self.statusBar().showMessage('Không tìm thấy đoạn trùng để gộp.')
+            return
+        try:
+            updated = merge_duplicate_groups(self.cues, groups)
+        except ValueError as error:
+            QMessageBox.warning(self, 'Không gộp được', str(error))
+            return
+        self.pause_playback()
+        self.store_undo()
+        self.cues = updated
+        self.fill_table(selected=groups[0].start)
+        count = sum(len(group) for group in groups)
+        self.statusBar().showMessage(f'Đã gộp {count} đoạn trùng thành {len(groups)} đoạn. Có thể bấm Hoàn tác.')
+
     def undo(self):
         if self.worker is None and self.undo_stack:
             self.commit_editor()
@@ -1625,7 +1667,8 @@ class MainWindow(QMainWindow):
 
     def table_menu(self, pos):
         menu = QMenu(self)
-        for button in (self.play_cue_button, self.edit_button, self.delete_button, self.merge_button, self.undo_button):
+        for button in (self.play_cue_button, self.edit_button, self.delete_button, self.merge_button,
+                       self.auto_merge_button, self.undo_button):
             action = menu.addAction(button.text())
             action.setEnabled(button.isEnabled())
             action.triggered.connect(button.click)

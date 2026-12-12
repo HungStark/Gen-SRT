@@ -115,6 +115,22 @@ def run():
     window.undo()
     assert len(window.cues) == 3
     window.grab().save('test_artifacts/editor_layout.png')
+
+    # One click covers the whole table, including matches hidden by red warnings.
+    window.cues = [Cue(0, 1, '你好', .70), Cue(1.1, 2, '您好！', .98),
+                   Cue(3, 4, '再见', .96), Cue(4, 5, '再見', .93)]
+    window.fill_table(selected=2)
+    original = list(window.cues)
+    window.auto_merge_button.click()
+    assert [(cue.start, cue.end, cue.text) for cue in window.cues] == [(0, 2, '您好！'), (3, 5, '再见')]
+    assert '98.0%' in window.table.item(0, 2).toolTip()
+    assert '4 đoạn trùng thành 2 đoạn' in window.statusBar().currentMessage()
+    with patch.object(QFileDialog, 'exec', return_value=QDialog.Accepted), patch.object(QFileDialog, 'selectedFiles', return_value=[str(target)]):
+        window.export()
+    assert '00:00:00,000 --> 00:00:02,000\n您好！' in target.read_text(encoding='utf-8-sig')
+    window.auto_merge_button.click()
+    window.undo_button.click()
+    assert window.cues == original
     window.close()
     print('GUI editing passed: multiline edit, time edit, merge source choice, delete, undo, pending edit and export validation.')
 

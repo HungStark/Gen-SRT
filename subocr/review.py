@@ -1,12 +1,11 @@
 """Read-only warnings for OCR results; never correct or merge subtitle text."""
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 import re
 import string
 
-from .core import has_han, normalized
+from .core import normalized
 
 
 DICTIONARY_PATH = Path(__file__).resolve().parents[1] / 'assets' / 'dictionaries' / 'en_frequency.txt'
@@ -106,32 +105,43 @@ class EnglishSpellChecker:
 
 def similar_content(first, second):
     first, second = normalized(first), normalized(second)
-    if not first or not second:
+    length = min(len(first), len(second))
+    if not length:
         return False
     if first == second:
         return True
-    length = min(len(first), len(second))
-    matcher = SequenceMatcher(None, first, second, autojunk=False)
-    # Short Han captions lose over 10% similarity from a single OCR substitution.
-    # This only warns for manual review; extraction/automatic merging stays strict.
-    if has_han(first) and has_han(second) and 5 <= length <= 20:
-        budget = 1 if length < 8 else 2
-        if abs(len(first) - len(second)) <= budget:
-            previous = list(range(len(second) + 1))
-            for i, a in enumerate(first, 1):
-                current = [i]
-                for j, b in enumerate(second, 1):
-                    current.append(min(current[-1] + 1, previous[j] + 1,
-                                       previous[j - 1] + (a != b)))
-                if min(current) > budget:
-                    break
-                previous = current
-            else:
-                if previous[-1] <= budget:
-                    return True
-    if length < 6:
+    budget = 1 if length <= 3 else 2
+    if abs(len(first) - len(second)) > budget:
         return False
-    return matcher.ratio() >= .90
+
+    # Only visit prefixes whose lengths differ by at most the edit budget.
+    over_budget = budget + 1
+    previous = {j: j for j in range(min(len(second), budget) + 1)}
+    for i, char in enumerate(first, 1):
+        current = {0: i} if i <= budget else {}
+        for j in range(max(1, i - budget), min(len(second), i + budget) + 1):
+            current[j] = min(current.get(j - 1, over_budget) + 1,
+                             previous.get(j, over_budget) + 1,
+                             previous.get(j - 1, over_budget) + (char != second[j - 1]))
+        if min(current.values()) > budget:
+            return False
+        previous = current
+    return previous[len(second)] <= budget
+
+
+def duplicate_groups(cues):
+    """Group adjacent matches before any text or timing is changed."""
+    start = 0
+    for row in range(1, len(cues)):
+        previous, current = cues[row - 1], cues[row]
+        gap = max(previous.start, current.start) - min(previous.end, current.end)
+        if gap <= .1 + 1e-9 and similar_content(previous.text, current.text):
+            continue
+        if row - start >= 2:
+            yield range(start, row)
+        start = row
+    if len(cues) - start >= 2:
+        yield range(start, len(cues))
 
 
 @dataclass(frozen=True)
@@ -145,13 +155,13 @@ class RowReview:
 
 
 def review_rows(cues, checker):
-    """Both neighbors get duplicate warnings, irrespective of OCR confidence.
+    """Warn both neighboring rows when similar cues are within 0.1 seconds.
 
     Legacy Cue.review/edited flags deliberately have no effect on row colors.
     """
     neighbors = [[] for _ in cues]
-    for row in range(1, len(cues)):
-        if similar_content(cues[row - 1].text, cues[row].text):
+    for group in duplicate_groups(cues):
+        for row in group[1:]:
             neighbors[row - 1].append(row + 1)
             neighbors[row].append(row)
     result = []
@@ -166,7 +176,7 @@ def review_rows(cues, checker):
             reasons.append(f'Cam: từ nghi sai chính tả: {words}. Chỉ cảnh báo, chưa sửa chữ.')
         if neighbors[row]:
             rows = ', '.join(map(str, neighbors[row]))
-            reasons.append(f'Vàng: nội dung gần giống đoạn liền kề số {rows}.')
+            reasons.append(f'Vàng: nội dung gần giống đoạn liền kề số {rows} trong khoảng cách tối đa 0,1 giây.')
         level = 'red' if low_confidence else 'orange' if spelling else 'yellow' if neighbors[row] else 'none'
         result.append(RowReview(level, tuple(reasons)))
     return result

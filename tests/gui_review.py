@@ -49,16 +49,16 @@ def run():
     assert_levels('red', 'orange', 'yellow', 'none', 'none')
     window.table.selectRow(1)
     window.delete_selected()
-    assert_levels('red', 'yellow', 'none', 'none')
+    assert_levels('red', 'none', 'none', 'none')
     window.table.selectRow(0)
     window.delete_selected()
     assert_levels('none', 'none', 'none')
     window.undo()
-    assert_levels('red', 'yellow', 'none', 'none')
+    assert_levels('red', 'none', 'none', 'none')
 
     # Invalid timing remains an export error, without overriding requested row colors.
     window.table.item(2, 1).setText('2.5')
-    assert_levels('red', 'yellow', 'none', 'none')
+    assert_levels('red', 'none', 'none', 'none')
     assert 'Lỗi cần sửa trước khi xuất' in window.table.item(2, 1).toolTip()
     assert window.table.item(2, 1).foreground().color().name() == '#b42318'
     window.undo()
@@ -73,6 +73,10 @@ def run():
     assert 'Vàng:' in window.table.item(1, 2).toolTip()
     window.table.item(1, 2).setText('我们马上离开这里')
     assert_levels('none', 'none', 'none')
+    window.undo()
+    assert_levels('yellow', 'yellow', 'yellow')
+    window.table.item(1, 0).setText('1.101')
+    assert_levels('none', 'yellow', 'yellow')
     window.undo()
     assert_levels('yellow', 'yellow', 'yellow')
 

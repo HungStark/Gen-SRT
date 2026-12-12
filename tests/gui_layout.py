@@ -26,7 +26,7 @@ for width, height in [(760, 560), (960, 640), (1240, 800), (1280, 640)]:
     assert window.canvas.mapTo(window, QPoint(0, 0)).x() < window.table.mapTo(window, QPoint(0, 0)).x()
     for control in (window.open_button, window.options_button, window.language, window.preview_button,
                     window.run_button, window.export_button, window.edit_button, window.delete_button,
-                    window.merge_button, window.undo_button, window.progress_bar, window.cancel_button):
+                    window.merge_button, window.auto_merge_button, window.undo_button, window.progress_bar, window.cancel_button):
         rect = QRect(control.mapTo(window, QPoint(0, 0)), control.size())
         assert window.rect().contains(rect), (scale, width, height, control.objectName(), rect)
         assert control.height() >= control.minimumSizeHint().height(), (control, control.height())
